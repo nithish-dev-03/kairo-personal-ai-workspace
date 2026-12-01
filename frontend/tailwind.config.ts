@@ -27,7 +27,7 @@ const config: Config = {
           DEFAULT: 'var(--primary)',
           hover: 'var(--primary-hover)',
           muted: 'var(--primary-muted)',
-          foreground: '#111315',
+          foreground: '#FFFFFF',
         },
         secondary: {
           DEFAULT: 'var(--surface-elevated)',
@@ -55,7 +55,7 @@ const config: Config = {
         warning: 'var(--warning)',
         destructive: {
           DEFAULT: 'var(--destructive)',
-          foreground: '#111315',
+          foreground: '#FFFFFF',
         },
         info: 'var(--info)',
       },

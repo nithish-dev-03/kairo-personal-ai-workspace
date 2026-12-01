@@ -326,3 +326,25 @@ class ProviderService:
                 status_code=502,
             )
         return names[0]
+
+    def resolve_tts_model(self, requested_model: str) -> str:
+        """Resolve a live Gemini TTS model, preferring dedicated TTS models."""
+        available = self.list_models()
+        names = [model.name for model in available]
+        if requested_model and requested_model in names:
+            return requested_model
+
+        preferred = (
+            "gemini-3.8-flash-tts",
+            "gemini-3.8-flash-lite-tts",
+            "gemini-2.5-flash-preview-tts",
+            "gemini-2.5-pro-preview-tts",
+        )
+        for candidate in preferred:
+            if candidate in names:
+                return candidate
+
+        for name in names:
+            if "tts" in name.lower():
+                return name
+        return self.resolve_model(requested_model)

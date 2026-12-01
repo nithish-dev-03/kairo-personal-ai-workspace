@@ -12,9 +12,9 @@ interface AuthShellProps {
  */
 export function AuthShell({ children }: AuthShellProps) {
   return (
-    <div className="min-h-screen w-full flex flex-col lg:flex-row bg-background text-foreground selection:bg-primary-muted selection:text-primary">
+    <div className="relative min-h-screen w-full flex flex-col lg:flex-row bg-transparent text-foreground selection:bg-primary-muted selection:text-primary">
       {/* Left Form Column */}
-      <div className="w-full lg:w-1/2 flex flex-col justify-between min-h-screen bg-background px-6 lg:px-10 py-6 z-10">
+      <div className="w-full lg:w-1/2 flex flex-col justify-between min-h-screen bg-background/55 backdrop-blur-xl px-6 lg:px-10 py-6 z-10">
         <div className="flex items-center justify-between">
           <Link to="/login" className="flex items-center gap-2.5 group">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-surface">
@@ -53,19 +53,21 @@ export function AuthShell({ children }: AuthShellProps) {
       {/* Right Ambient Showcase Panel */}
       <aside className="hidden lg:flex lg:w-1/2 min-h-screen bg-surface-lowest relative overflow-hidden flex-col justify-between p-10 border-l border-border-subtle">
         <div className="kairo-dot-grid absolute inset-0 opacity-60 pointer-events-none" />
+        <div className="pointer-events-none absolute -right-24 -top-20 h-96 w-96 rounded-full bg-[#38bdf8]/12 blur-[130px]" />
+        <div className="pointer-events-none absolute bottom-10 left-10 h-72 w-72 rounded-full bg-[#8b5cf6]/12 blur-[120px]" />
 
         <div className="relative z-10 flex justify-end">
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface/80 px-3 py-1">
-            <LockOpen className="h-3.5 w-3.5 text-primary" />
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface glass-control px-3 py-1">
+            <LockOpen className="h-3.5 w-3.5 text-info" />
             <span className="font-mono text-[11px] uppercase tracking-wider text-secondary-foreground">
-              Frontend Sandbox Mode
+              Workspace Ready
             </span>
           </div>
         </div>
 
         <div className="relative z-10 mx-auto my-auto w-full max-w-[500px]">
           {/* Vector Context Graph Illustration */}
-          <div className="relative mb-10 flex h-52 w-full items-center justify-center rounded-xl border border-border-subtle bg-sidebar/70 p-4">
+          <div className="relative mb-10 flex h-52 w-full items-center justify-center rounded-2xl border border-border-subtle bg-sidebar glass-surface p-4">
             <svg
               className="h-full w-full"
               fill="none"
@@ -73,19 +75,19 @@ export function AuthShell({ children }: AuthShellProps) {
               xmlns="http://www.w3.org/2000/svg"
               aria-hidden="true"
             >
-              <line stroke="#293B32" strokeDasharray="3 3" strokeWidth="1.25" x1="70" y1="100" x2="155" y2="52" />
-              <line stroke="#303937" strokeWidth="1.25" x1="70" y1="100" x2="155" y2="148" />
-              <line stroke="#303937" strokeWidth="1.25" x1="155" y1="52" x2="245" y2="82" />
-              <line stroke="#9CC7AE" strokeWidth="1.25" x1="155" y1="148" x2="245" y2="82" />
-              <line stroke="#9CC7AE" strokeWidth="1.75" x1="245" y1="82" x2="330" y2="105" />
-              <circle cx="70" cy="100" fill="#293B32" stroke="#9CC7AE" strokeWidth="1.5" r="5" />
-              <circle cx="155" cy="52" fill="#303937" r="4" />
-              <circle cx="155" cy="148" fill="#A1AAA5" r="5" />
-              <circle cx="245" cy="82" fill="#9CC7AE" r="6.5" />
-              <circle cx="330" cy="105" fill="#B1D5BF" r="4.5" />
+              <line stroke="rgba(255, 255, 255, 0.18)" strokeDasharray="3 3" strokeWidth="1.25" x1="70" y1="100" x2="155" y2="52" />
+              <line stroke="rgba(56, 189, 248, 0.35)" strokeWidth="1.25" x1="70" y1="100" x2="155" y2="148" />
+              <line stroke="rgba(255, 255, 255, 0.22)" strokeWidth="1.25" x1="155" y1="52" x2="245" y2="82" />
+              <line stroke="#34D399" strokeWidth="1.4" x1="155" y1="148" x2="245" y2="82" />
+              <line stroke="#8B5CF6" strokeWidth="1.75" x1="245" y1="82" x2="330" y2="105" />
+              <circle cx="70" cy="100" fill="rgba(56, 189, 248, 0.25)" stroke="#38BDF8" strokeWidth="1.5" r="5" />
+              <circle cx="155" cy="52" fill="#34D399" r="4" />
+              <circle cx="155" cy="148" fill="#A0A6B8" r="5" />
+              <circle cx="245" cy="82" fill="#8B5CF6" r="6.5" />
+              <circle cx="330" cy="105" fill="#38BDF8" r="4.5" />
             </svg>
 
-            <div className="absolute bottom-3.5 left-4 flex items-center gap-2 rounded-lg border border-border bg-surface/90 px-2.5 py-1.5">
+            <div className="absolute bottom-3.5 left-4 flex items-center gap-2 rounded-lg border border-border bg-surface-elevated glass-control px-2.5 py-1.5">
               <Network className="h-3.5 w-3.5 text-primary" />
               <span className="font-mono text-[11px] text-foreground">
                 Context graph converged

@@ -1,4 +1,8 @@
+import base64
+import io
 import logging
+import re
+import wave
 from collections.abc import Iterator
 
 from google import genai
@@ -43,6 +47,21 @@ def unpack_content(content: object) -> str:
         return "".join(parts)
 
     return str(content)
+
+
+def _ensure_wav_bytes(audio_bytes: bytes, mime_type: str) -> bytes:
+    """Wrap raw PCM L16 audio bytes in a standard RIFF WAV header when needed."""
+    if audio_bytes[:4] == b"RIFF":
+        return audio_bytes
+    rate_match = re.search(r"rate=(\d+)", mime_type)
+    sample_rate = int(rate_match.group(1)) if rate_match else 24000
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(sample_rate)
+        wav.writeframes(audio_bytes)
+    return buf.getvalue()
 
 
 def _map_provider_exception(exc: Exception) -> AppError:
@@ -182,3 +201,59 @@ class GeminiChatProvider:
         if not text or text.upper() == "[SILENCE]":
             return ""
         return text
+
+    def synthesize_speech(
+        self,
+        *,
+        text: str,
+        model: str,
+        voice: str = "Kore",
+    ) -> tuple[bytes, str]:
+        cleaned = text.strip()
+        if not cleaned:
+            raise AppError(
+                code="EMPTY_TTS_TEXT",
+                message="Response text cannot be empty for speech synthesis.",
+                status_code=400,
+            )
+        settings = get_settings()
+        timeout_ms = int(settings.gemini_request_timeout_seconds * 1000)
+        client = genai.Client(
+            api_key=self.api_key,
+            http_options=types.HttpOptions(api_version="v1beta", timeout=timeout_ms),
+        )
+        try:
+            interaction = client.interactions.create(
+                model=model,
+                input=[
+                    {
+                        "type": "user_input",
+                        "content": [{"type": "text", "text": cleaned[:8000]}],
+                    }
+                ],
+                response_format={"type": "audio"},
+                generation_config={"speech_config": [{"voice": voice or "Kore"}]},
+            )
+            output_audio = getattr(interaction, "output_audio", None)
+            raw_data = getattr(output_audio, "data", None) if output_audio else None
+            if not raw_data:
+                raise AppError(
+                    code="TTS_NO_AUDIO",
+                    message="Selected TTS model did not return audio. Choose a Gemini TTS model in Settings.",
+                    status_code=400,
+                )
+            audio_bytes = base64.b64decode(raw_data)
+            mime_type = str(getattr(output_audio, "mime_type", "") or "audio/wav")
+            return _ensure_wav_bytes(audio_bytes, mime_type), "audio/wav"
+        except AppError:
+            raise
+        except Exception as exc:
+            logger.warning("Gemini TTS synthesis error", extra={"code": "GEMINI_TTS_ERROR"})
+            msg = str(exc).lower()
+            if "not found" in msg or "unsupported" in msg or "invalid_argument" in msg or "400" in msg:
+                raise AppError(
+                    code="UNSUPPORTED_TTS_MODEL",
+                    message="Selected model does not support Text-to-Speech. Select a Gemini TTS model (e.g. gemini-3.8-flash-tts) in Settings.",
+                    status_code=400,
+                ) from exc
+            raise _map_provider_exception(exc) from exc

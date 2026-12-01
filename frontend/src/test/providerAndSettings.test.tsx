@@ -239,22 +239,36 @@ describe('Provider Settings, Live Models, Error & Model Selection', () => {
           latencyTier: 'Reasoning',
           description: 'Reasoning',
         },
+        {
+          id: 'gemini-3.8-flash-tts',
+          name: 'Gemini 3.8 Flash TTS',
+          contextWindow: '32k context',
+          latencyTier: 'Fast',
+          description: 'TTS',
+        },
       ],
       sectionModels: {},
     });
 
     const store = useWorkspaceStore.getState();
+    expect(store.getSectionModel('tts')).toBe('gemini-3.8-flash-tts');
     store.setSectionModel('assistant', 'gemini-2.5-pro');
     store.setSectionModel('voice', 'gemini-2.5-flash');
+    store.setSectionModel('transcribe', 'gemini-2.5-flash');
+    store.setSectionModel('tts', 'gemini-3.8-flash-tts');
 
     expect(useWorkspaceStore.getState().getSectionModel('assistant')).toBe('gemini-2.5-pro');
     expect(useWorkspaceStore.getState().getSectionModel('voice')).toBe('gemini-2.5-flash');
+    expect(useWorkspaceStore.getState().getSectionModel('transcribe')).toBe('gemini-2.5-flash');
+    expect(useWorkspaceStore.getState().getSectionModel('tts')).toBe('gemini-3.8-flash-tts');
     expect(useWorkspaceStore.getState().getSectionModel('dashboard')).toBe('gemini-2.5-flash');
 
     const persisted = JSON.parse(window.localStorage.getItem('kairo.section_models') || '{}');
     expect(persisted).toEqual({
       assistant: 'gemini-2.5-pro',
       voice: 'gemini-2.5-flash',
+      transcribe: 'gemini-2.5-flash',
+      tts: 'gemini-3.8-flash-tts',
     });
   });
 });

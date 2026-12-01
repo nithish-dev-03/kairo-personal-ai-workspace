@@ -386,7 +386,7 @@ export function KnowledgePage() {
                 setSelectedCollectionId((prev) => (prev === col.id ? 'all' : col.id))
               }
               className={cn(
-                'rounded-xl border p-4 text-left transition-colors space-y-2',
+                'rounded-xl border p-4 text-left glass-surface transition-colors space-y-2',
                 active
                   ? 'border-primary bg-surface-elevated'
                   : 'border-border-subtle bg-sidebar hover:bg-surface'
@@ -525,10 +525,10 @@ export function KnowledgePage() {
         onDragLeave={() => setIsDragging(false)}
         onDrop={handleDrop}
         className={cn(
-          'flex flex-col items-center justify-center rounded-xl border border-dashed px-6 py-7 text-center transition-colors',
+          'flex flex-col items-center justify-center rounded-xl border border-dashed px-6 py-7 text-center glass-surface transition-colors',
           isDragging
             ? 'border-primary bg-primary-muted/30'
-            : 'border-border bg-sidebar/70 hover:border-primary/50'
+            : 'border-border bg-sidebar hover:border-primary/50'
         )}
       >
         <input
@@ -596,7 +596,7 @@ export function KnowledgePage() {
                     key={doc.id}
                     onClick={() => setSelectedDocId(doc.id)}
                     className={cn(
-                      'cursor-pointer rounded-xl border p-3.5 transition-colors space-y-2',
+                      'cursor-pointer rounded-xl border p-3.5 glass-surface transition-colors space-y-2',
                       isSelected
                         ? 'border-primary bg-surface-elevated'
                         : 'border-border-subtle bg-sidebar hover:bg-surface'

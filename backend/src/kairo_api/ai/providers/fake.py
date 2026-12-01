@@ -1,3 +1,5 @@
+import io
+import wave
 from collections.abc import Iterator
 
 from kairo_api.ai.providers.base import (
@@ -70,6 +72,22 @@ class FakeChatProvider:
         if not audio_bytes:
             return ""
         return f"Simulated voice transcript ({len(audio_bytes)} bytes, {mime_type}, {language})."
+
+    def synthesize_speech(
+        self,
+        *,
+        text: str,
+        model: str,
+        voice: str = "Kore",
+    ) -> tuple[bytes, str]:
+        del text, model, voice
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(24000)
+            wav.writeframes(b"\x00\x00" * 1200)
+        return buf.getvalue(), "audio/wav"
 
 
 def create_fake_provider() -> ChatProvider:

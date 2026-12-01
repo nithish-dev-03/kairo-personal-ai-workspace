@@ -38,7 +38,7 @@ export function KairoWorkflowNode({ data, selected }: NodeProps) {
   return (
     <div
       className={cn(
-        'w-[215px] rounded-xl border bg-surface p-3 transition-colors shadow-sm',
+        'w-[215px] rounded-xl border bg-surface glass-surface p-3 transition-colors',
         selected
           ? 'border-2 border-primary bg-surface-elevated'
           : isGatekeeper && isWaiting

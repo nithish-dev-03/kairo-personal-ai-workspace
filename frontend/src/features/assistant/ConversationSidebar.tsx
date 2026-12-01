@@ -62,7 +62,7 @@ export function ConversationSidebar({
   return (
     <aside
       className={cn(
-        'flex h-full flex-col justify-between rounded-xl border border-border-subtle bg-sidebar p-2.5',
+        'flex h-full flex-col justify-between rounded-xl border border-border-subtle bg-sidebar glass-surface p-2.5',
         className
       )}
     >

@@ -193,33 +193,34 @@ export function AnalyticsPage() {
                   data={knowledgeBreakdown}
                   margin={{ top: 8, right: 8, left: -16, bottom: 0 }}
                 >
-                  <CartesianGrid stroke="#252D29" strokeDasharray="3 3" vertical={false} />
+                  <CartesianGrid stroke="rgba(255, 255, 255, 0.08)" strokeDasharray="3 3" vertical={false} />
                   <XAxis
                     dataKey="name"
-                    stroke="#727D77"
+                    stroke="#8A92A8"
                     fontSize={11}
                     tickLine={false}
                     axisLine={false}
                   />
                   <YAxis
-                    stroke="#727D77"
+                    stroke="#8A92A8"
                     fontSize={11}
                     tickLine={false}
                     axisLine={false}
                   />
                   <Tooltip
                     contentStyle={{
-                      backgroundColor: '#202628',
-                      border: '1px solid #303937',
-                      borderRadius: '10px',
-                      color: '#F1F3EF',
+                      backgroundColor: 'rgba(20, 22, 33, 0.88)',
+                      backdropFilter: 'blur(20px) saturate(145%)',
+                      border: '1px solid rgba(255, 255, 255, 0.14)',
+                      borderRadius: '12px',
+                      color: '#F4F6FA',
                       fontSize: '12px',
                     }}
                   />
                   <Bar
                     dataKey="vectors"
                     name="Chunks"
-                    fill="#9CC7AE"
+                    fill="#38BDF8"
                     radius={[6, 6, 0, 0]}
                   />
                 </BarChart>
@@ -244,33 +245,34 @@ export function AnalyticsPage() {
                 data={categoryDistribution}
                 margin={{ top: 8, right: 8, left: -16, bottom: 0 }}
               >
-                <CartesianGrid stroke="#252D29" strokeDasharray="3 3" vertical={false} />
+                <CartesianGrid stroke="rgba(255, 255, 255, 0.08)" strokeDasharray="3 3" vertical={false} />
                 <XAxis
                   dataKey="name"
-                  stroke="#727D77"
+                  stroke="#8A92A8"
                   fontSize={11}
                   tickLine={false}
                   axisLine={false}
                 />
                 <YAxis
-                  stroke="#727D77"
+                  stroke="#8A92A8"
                   fontSize={11}
                   tickLine={false}
                   axisLine={false}
                 />
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: '#202628',
-                    border: '1px solid #303937',
-                    borderRadius: '10px',
-                    color: '#F1F3EF',
+                    backgroundColor: 'rgba(20, 22, 33, 0.88)',
+                    backdropFilter: 'blur(20px) saturate(145%)',
+                    border: '1px solid rgba(255, 255, 255, 0.14)',
+                    borderRadius: '12px',
+                    color: '#F4F6FA',
                     fontSize: '12px',
                   }}
                 />
                 <Bar
                   dataKey="count"
                   name="Records"
-                  fill="#9CC7AE"
+                  fill="#34D399"
                   radius={[6, 6, 0, 0]}
                 />
               </BarChart>

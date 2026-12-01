@@ -5,10 +5,13 @@ import {
   Copy,
   FileText,
   GitFork,
+  Loader2,
   RefreshCw,
+  Square,
   Terminal,
   ThumbsDown,
   ThumbsUp,
+  Volume2,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -22,6 +25,9 @@ import type { ChatMessage } from '@/types';
 interface ChatMessageListProps {
   messages: ChatMessage[];
   isStreaming: boolean;
+  speakingMessageId?: string | null;
+  ttsLoadingId?: string | null;
+  onSpeak?: (msgId: string, content: string) => void;
   onRegenerate: () => void;
   onFeedback: (msgId: string, feedback: 'up' | 'down' | null) => void;
   onFork: (titleHint: string) => void;
@@ -31,6 +37,9 @@ interface ChatMessageListProps {
 export function ChatMessageList({
   messages,
   isStreaming,
+  speakingMessageId = null,
+  ttsLoadingId = null,
+  onSpeak,
   onRegenerate,
   onFeedback,
   onFork,
@@ -99,7 +108,7 @@ export function ChatMessageList({
                   <span>·</span>
                   <span>{msg.timestamp}</span>
                 </div>
-                <div className="rounded-2xl rounded-tr-sm border border-border-subtle bg-surface-elevated px-4 py-3 text-sm leading-relaxed text-foreground whitespace-pre-wrap">
+                <div className="rounded-2xl rounded-tr-sm border border-border bg-surface-elevated glass-control px-4 py-3 text-sm leading-relaxed text-foreground whitespace-pre-wrap">
                   {msg.content}
                 </div>
               </div>
@@ -266,6 +275,44 @@ export function ChatMessageList({
                     >
                       <ThumbsDown className="h-3.5 w-3.5" />
                     </button>
+                    {onSpeak && (
+                      <button
+                        type="button"
+                        disabled={isStreaming || (ttsLoadingId !== null && ttsLoadingId !== msg.id)}
+                        aria-label={
+                          speakingMessageId === msg.id
+                            ? 'Stop speaking response'
+                            : 'Read response aloud'
+                        }
+                        title={
+                          speakingMessageId === msg.id
+                            ? 'Stop audio playback'
+                            : 'Listen with TTS'
+                        }
+                        onClick={() => onSpeak(msg.id, msg.content)}
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors hover:bg-surface disabled:opacity-50',
+                          speakingMessageId === msg.id
+                            ? 'text-info'
+                            : 'text-secondary-foreground hover:text-foreground'
+                        )}
+                      >
+                        {ttsLoadingId === msg.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-info" />
+                        ) : speakingMessageId === msg.id ? (
+                          <Square className="h-3 w-3 fill-current" />
+                        ) : (
+                          <Volume2 className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {ttsLoadingId === msg.id
+                            ? 'Loading'
+                            : speakingMessageId === msg.id
+                              ? 'Stop'
+                              : 'Speak'}
+                        </span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => onFork(`Fork: ${msg.content.slice(0, 28)}`)}

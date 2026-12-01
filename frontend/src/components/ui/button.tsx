@@ -9,17 +9,17 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          'bg-primary text-primary-foreground hover:bg-primary-hover active:bg-success',
+          'kairo-violet-cta text-white transition-all',
         secondary:
-          'bg-surface border border-border text-foreground hover:bg-surface-hover',
+          'bg-surface glass-control border border-border text-foreground hover:border-primary/50 hover:bg-surface-hover',
         outline:
-          'border border-border bg-transparent text-foreground hover:bg-surface-hover',
+          'border border-border bg-surface/35 glass-control text-foreground hover:border-primary/50 hover:bg-surface-hover',
         ghost:
           'bg-transparent text-secondary-foreground hover:bg-surface-hover hover:text-foreground',
         destructive:
-          'bg-destructive/15 border border-destructive/40 text-destructive hover:bg-destructive/25',
+          'bg-destructive/15 glass-control border border-destructive/40 text-destructive hover:bg-destructive/25',
         sageMuted:
-          'bg-primary-muted border border-primary/40 text-primary hover:bg-primary/20',
+          'bg-primary-muted glass-control border border-primary/40 text-primary hover:bg-primary/25',
       },
       size: {
         default: 'h-9 px-4 text-[13px] rounded-lg',

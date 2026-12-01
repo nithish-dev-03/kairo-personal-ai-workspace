@@ -34,11 +34,11 @@ function SidebarLink({ item, collapsed, hasUnreadNotifications }: SidebarLinkPro
       to={item.to}
       className={({ isActive }) =>
         cn(
-          'group relative flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition-colors duration-150 min-h-[36px]',
+          'group relative flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-[13px] transition-all duration-150 min-h-[38px]',
           collapsed && 'justify-center px-0',
           isActive
-            ? 'bg-primary-muted text-primary font-medium border-l-[3px] border-primary rounded-l-sm'
-            : 'text-secondary-foreground hover:bg-surface-hover hover:text-foreground'
+            ? 'border border-white/15 bg-white/[0.08] text-foreground font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]'
+            : 'border border-transparent text-secondary-foreground hover:bg-surface-hover hover:text-foreground'
         )
       }
     >
@@ -82,7 +82,7 @@ export function AppSidebar() {
   return (
     <aside
       className={cn(
-        'fixed left-0 top-0 z-40 hidden h-screen flex-col justify-between border-r border-border bg-sidebar select-none transition-[width] duration-200 md:flex',
+        'fixed left-0 top-0 z-40 hidden h-screen flex-col justify-between border-r border-border bg-sidebar glass-surface select-none transition-[width] duration-200 md:flex',
         collapsed ? 'w-16' : 'w-60'
       )}
       aria-label="Workspace navigation"
@@ -167,7 +167,7 @@ export function AppSidebar() {
               <button
                 type="button"
                 className={cn(
-                  'flex w-full items-center rounded-lg border border-border bg-surface p-2 text-left transition-colors hover:bg-surface-hover',
+                  'flex w-full items-center rounded-lg border border-border bg-surface glass-control p-2 text-left transition-colors hover:bg-surface-hover',
                   collapsed ? 'justify-center' : 'justify-between gap-2'
                 )}
               >

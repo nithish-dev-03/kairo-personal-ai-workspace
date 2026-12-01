@@ -62,11 +62,22 @@ import type {
 export type ModelSection =
   | 'assistant'
   | 'voice'
+  | 'transcribe'
+  | 'tts'
   | 'dashboard'
   | 'workflows'
   | 'knowledge';
 
 const SECTION_MODELS_STORAGE_KEY = 'kairo.section_models';
+const ALL_MODEL_SECTIONS: readonly ModelSection[] = [
+  'assistant',
+  'voice',
+  'transcribe',
+  'tts',
+  'dashboard',
+  'workflows',
+  'knowledge',
+];
 
 function readStoredSectionModels(): Partial<Record<ModelSection, string>> {
   try {
@@ -74,7 +85,7 @@ function readStoredSectionModels(): Partial<Record<ModelSection, string>> {
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const clean: Partial<Record<ModelSection, string>> = {};
-    for (const key of ['assistant', 'voice', 'dashboard', 'workflows', 'knowledge'] as const) {
+    for (const key of ALL_MODEL_SECTIONS) {
       if (typeof parsed[key] === 'string' && parsed[key].trim()) {
         clean[key] = parsed[key];
       }
@@ -493,6 +504,14 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         state.availableModels.some((m) => m.id === chosen)
       ) {
         return chosen;
+      }
+    }
+    if (section === 'tts') {
+      const ttsCandidate = state.availableModels.find((m) =>
+        m.id.toLowerCase().includes('tts'),
+      );
+      if (ttsCandidate) {
+        return ttsCandidate.id;
       }
     }
     return state.provider.selectedModel || state.availableModels[0]?.id || '';

@@ -418,10 +418,10 @@ export function MemoryPage() {
             <div className="relative flex h-60 w-full items-center justify-center overflow-hidden rounded-lg border border-border-subtle bg-surface-lowest">
               <div className="kairo-dot-grid absolute inset-0 opacity-60 pointer-events-none" />
               <svg className="absolute inset-0 h-full w-full pointer-events-none">
-                <line x1="50%" y1="50%" x2="22%" y2="26%" stroke="#293B32" strokeDasharray="3 3" strokeWidth="1.5" />
-                <line x1="50%" y1="50%" x2="78%" y2="28%" stroke="#303937" strokeWidth="1.5" />
-                <line x1="50%" y1="50%" x2="76%" y2="74%" stroke="#303937" strokeWidth="1.5" />
-                <line x1="50%" y1="50%" x2="24%" y2="76%" stroke="#9CC7AE" strokeWidth="1.5" />
+                <line x1="50%" y1="50%" x2="22%" y2="26%" stroke="rgba(255, 255, 255, 0.18)" strokeDasharray="3 3" strokeWidth="1.5" />
+                <line x1="50%" y1="50%" x2="78%" y2="28%" stroke="rgba(56, 189, 248, 0.45)" strokeWidth="1.5" />
+                <line x1="50%" y1="50%" x2="76%" y2="74%" stroke="rgba(52, 211, 153, 0.45)" strokeWidth="1.5" />
+                <line x1="50%" y1="50%" x2="24%" y2="76%" stroke="#8B5CF6" strokeWidth="1.5" />
               </svg>
 
               <div className="relative z-10 flex flex-col items-center">

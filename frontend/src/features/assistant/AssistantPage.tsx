@@ -9,8 +9,10 @@ import { useNavigate } from 'react-router-dom';
 import {
   ArrowUp,
   Download,
+  Loader2,
   Menu,
   Mic,
+  MicOff,
   PanelRightOpen,
   Paperclip,
   Sliders,
@@ -18,7 +20,9 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
-import { formatCompactNumber } from '@/lib/utils';
+import { useAudioRecorder } from '@/hooks/useAudioRecorder';
+import { cn, formatCompactNumber } from '@/lib/utils';
+import { synthesizeVoiceSpeech } from '@/services/voiceApi';
 import { useAssistantStore } from '@/store/useAssistantStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import type { AIModelId } from '@/types';
@@ -45,6 +49,8 @@ export function AssistantPage() {
   const error = useAssistantStore((s) => s.error);
   const availableModels = useWorkspaceStore((s) => s.availableModels);
   const assistantModel = useWorkspaceStore((s) => s.getSectionModel('assistant'));
+  const transcribeModel = useWorkspaceStore((s) => s.getSectionModel('transcribe'));
+  const ttsModel = useWorkspaceStore((s) => s.getSectionModel('tts'));
   const setSectionModel = useWorkspaceStore((s) => s.setSectionModel);
   const providerLoaded = useWorkspaceStore((s) => s.providerLoaded);
   const providerLoading = useWorkspaceStore((s) => s.providerLoading);
@@ -60,6 +66,85 @@ export function AssistantPage() {
   const [showInspector, setShowInspector] = useState(true);
   const [mobileThreadsOpen, setMobileThreadsOpen] = useState(false);
   const [attachments, setAttachments] = useState<string[]>([]);
+
+  // Text-to-speech playback state
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
+  const [ttsLoadingId, setTtsLoadingId] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+
+  const {
+    recording: isRecordingAudio,
+    transcribing: isTranscribingAudio,
+    toggleRecording: toggleAudioCapture,
+  } = useAudioRecorder({
+    model: transcribeModel,
+    onTranscript: (spoken) => {
+      const prev = useAssistantStore.getState().draftPrompt.trimEnd();
+      setDraftPrompt(prev ? `${prev} ${spoken}` : spoken);
+    },
+    onError: (msg) => {
+      toast.error(msg);
+    },
+  });
+
+  function stopTtsPlayback() {
+    ttsAbortRef.current?.abort();
+    ttsAbortRef.current = null;
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+    setSpeakingMessageId(null);
+    setTtsLoadingId(null);
+  }
+
+  useEffect(() => {
+    return () => {
+      stopTtsPlayback();
+    };
+  }, []);
+
+  async function handleSpeakMessage(messageId: string, content: string) {
+    if (speakingMessageId === messageId) {
+      stopTtsPlayback();
+      return;
+    }
+    stopTtsPlayback();
+
+    const controller = new AbortController();
+    ttsAbortRef.current = controller;
+    setTtsLoadingId(messageId);
+    try {
+      const blob = await synthesizeVoiceSpeech(content, {
+        model: ttsModel,
+        signal: controller.signal,
+      });
+      const objectUrl = URL.createObjectURL(blob);
+      audioUrlRef.current = objectUrl;
+      const audio = new Audio(objectUrl);
+      audioRef.current = audio;
+
+      audio.onended = () => stopTtsPlayback();
+      audio.onerror = () => {
+        stopTtsPlayback();
+        toast.error('Unable to play synthesized audio.');
+      };
+
+      setTtsLoadingId(null);
+      setSpeakingMessageId(messageId);
+      await audio.play();
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      stopTtsPlayback();
+      toast.error(err instanceof Error ? err.message : 'Unable to synthesize speech.');
+    }
+  }
 
   const activeConv =
     conversations.find((c) => c.id === activeId) ?? conversations[0];
@@ -186,9 +271,9 @@ export function AssistantPage() {
         <ConversationSidebar className="hidden lg:flex w-[260px] shrink-0" />
 
         {/* Pane 2: Main Chat Interface */}
-        <section className="flex flex-1 flex-col min-w-0 overflow-hidden rounded-xl border border-border-subtle bg-sidebar">
+        <section className="flex flex-1 flex-col min-w-0 overflow-hidden rounded-xl border border-border-subtle bg-sidebar glass-surface">
           {/* Chat Header */}
-          <div className="flex h-14 shrink-0 items-center justify-between border-b border-border-subtle bg-surface px-4">
+          <div className="flex h-14 shrink-0 items-center justify-between border-b border-border-subtle bg-surface glass-control px-4">
             <div className="flex items-center gap-3 min-w-0">
               <div className="min-w-0">
                 <h1 className="truncate text-[14px] font-medium text-foreground">
@@ -241,6 +326,9 @@ export function AssistantPage() {
           <ChatMessageList
             messages={activeConv?.messages ?? []}
             isStreaming={isStreaming}
+            speakingMessageId={speakingMessageId}
+            ttsLoadingId={ttsLoadingId}
+            onSpeak={(msgId, content) => void handleSpeakMessage(msgId, content)}
             onRegenerate={regenerateLastResponse}
             onFeedback={(msgId, fb) =>
               activeConv && setMessageFeedback(activeConv.id, msgId, fb)
@@ -253,7 +341,7 @@ export function AssistantPage() {
           />
 
           {/* Bottom Composer */}
-          <footer className="shrink-0 border-t border-border-subtle bg-surface p-3">
+          <footer className="shrink-0 border-t border-border-subtle bg-surface glass-control p-3">
             {attachments.length > 0 && (
               <div className="mb-2 flex flex-wrap gap-1.5">
                 {attachments.map((file, idx) => (
@@ -276,7 +364,7 @@ export function AssistantPage() {
               </div>
             )}
 
-            <div className="rounded-xl border border-border bg-sidebar p-2.5 transition-colors focus-within:border-primary">
+            <div className="rounded-xl border border-border bg-sidebar glass-control p-2.5 transition-colors focus-within:border-primary">
               <textarea
                 rows={2}
                 value={draftPrompt}
@@ -305,11 +393,40 @@ export function AssistantPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => navigate('/voice')}
-                    title="Switch to Voice Assistant"
-                    className="rounded-lg p-1.5 text-secondary-foreground hover:bg-surface-hover hover:text-foreground transition-colors"
+                    disabled={isTranscribingAudio}
+                    onClick={() => void toggleAudioCapture()}
+                    aria-label={
+                      isRecordingAudio
+                        ? 'Stop audio recording'
+                        : isTranscribingAudio
+                          ? 'Transcribing audio'
+                          : 'Record audio prompt'
+                    }
+                    title={
+                      isRecordingAudio
+                        ? 'Stop and transcribe with Gemini'
+                        : `Dictate with ${transcribeModel || 'Transcribe model'}`
+                    }
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-lg p-1.5 transition-colors disabled:opacity-50',
+                      isRecordingAudio
+                        ? 'bg-destructive/20 text-destructive ring-1 ring-destructive/50 animate-pulse'
+                        : 'text-secondary-foreground hover:bg-surface-hover hover:text-foreground',
+                    )}
                   >
-                    <Mic className="h-4 w-4" />
+                    {isTranscribingAudio ? (
+                      <Loader2 className="h-4 w-4 animate-spin text-info" />
+                    ) : isRecordingAudio ? (
+                      <MicOff className="h-4 w-4" />
+                    ) : (
+                      <Mic className="h-4 w-4" />
+                    )}
+                    {isRecordingAudio && (
+                      <span className="font-mono text-[10px] pr-1">Listening...</span>
+                    )}
+                    {isTranscribingAudio && (
+                      <span className="font-mono text-[10px] pr-1 text-info">Transcribing...</span>
+                    )}
                   </button>
                   <span className="mx-1 h-3.5 w-px bg-border" />
                   <button

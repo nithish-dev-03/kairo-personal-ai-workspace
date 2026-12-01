@@ -93,10 +93,10 @@ export function WorkflowsPage() {
 
   const edges = useMemo<Edge[]>(
     () => [
-      { id: 'e1-2', source: 'n1', target: 'n2', animated: true, style: { stroke: '#9CC7AE' } },
-      { id: 'e1-3', source: 'n1', target: 'n3', animated: true, style: { stroke: '#9CC7AE' } },
-      { id: 'e2-4', source: 'n2', target: 'n4', animated: true, style: { stroke: '#9CC7AE' } },
-      { id: 'e3-4', source: 'n3', target: 'n4', animated: true, style: { stroke: '#9CC7AE' } },
+      { id: 'e1-2', source: 'n1', target: 'n2', animated: true, style: { stroke: '#38BDF8' } },
+      { id: 'e1-3', source: 'n1', target: 'n3', animated: true, style: { stroke: '#8B5CF6' } },
+      { id: 'e2-4', source: 'n2', target: 'n4', animated: true, style: { stroke: '#34D399' } },
+      { id: 'e3-4', source: 'n3', target: 'n4', animated: true, style: { stroke: '#38BDF8' } },
     ],
     [],
   );
@@ -144,9 +144,9 @@ export function WorkflowsPage() {
           fitView
           proOptions={{ hideAttribution: true }}
         >
-          <Background color="#252D29" gap={20} />
+          <Background color="rgba(255, 255, 255, 0.08)" gap={20} />
           <Controls />
-          <MiniMap nodeColor="#9CC7AE" maskColor="rgba(16, 20, 22, 0.7)" />
+          <MiniMap nodeColor="#38BDF8" maskColor="rgba(8, 9, 15, 0.72)" />
         </ReactFlow>
       </Card>
     </PageContainer>

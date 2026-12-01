@@ -59,9 +59,12 @@ export function App() {
             position="bottom-right"
             toastOptions={{
               style: {
-                background: '#202628',
-                border: '1px solid #303937',
-                color: '#F1F3EF',
+                background: 'rgba(22, 25, 38, 0.86)',
+                backdropFilter: 'blur(24px) saturate(150%)',
+                WebkitBackdropFilter: 'blur(24px) saturate(150%)',
+                border: '1px solid rgba(255, 255, 255, 0.14)',
+                boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.08), 0 16px 38px rgba(0,0,0,0.55)',
+                color: '#F4F6FA',
               },
             }}
           />

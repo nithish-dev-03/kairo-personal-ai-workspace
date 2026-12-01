@@ -45,3 +45,25 @@ def test_voice_transcribe_endpoint_validates_and_transcribes(client: TestClient)
     body = ok_res.json()
     assert body["model"] == "gemini-2.5-flash"
     assert "audio/wav" in body["text"]
+
+
+def test_voice_tts_endpoint_returns_wav_audio(client: TestClient) -> None:
+    alice = register_and_login(client, email="alice-tts@example.com")
+
+    empty_res = client.post(
+        "/api/v1/voice/tts",
+        headers=auth_headers(alice["access_token"]),
+        json={"text": "   ", "model": "gemini-3.8-flash-tts"},
+    )
+    assert empty_res.status_code == 400
+    assert empty_res.json()["error"]["code"] == "EMPTY_TTS_TEXT"
+
+    tts_res = client.post(
+        "/api/v1/voice/tts",
+        headers=auth_headers(alice["access_token"]),
+        json={"text": "Hello from Kairo assistant.", "model": "gemini-3.8-flash-tts"},
+    )
+    assert tts_res.status_code == 200
+    assert tts_res.headers["content-type"].startswith("audio/wav")
+    assert tts_res.headers["x-voice-model"] == "gemini-3.8-flash-tts"
+    assert tts_res.content[:4] == b"RIFF"

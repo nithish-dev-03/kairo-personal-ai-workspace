@@ -95,9 +95,13 @@ export function OnboardingPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col">
+    <div className="relative min-h-screen bg-transparent text-foreground flex flex-col">
+      <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true">
+        <div className="absolute -left-24 -top-24 h-[440px] w-[440px] rounded-full bg-[#38bdf8]/[0.09] blur-[140px]" />
+        <div className="absolute right-[-6%] top-[20%] h-[380px] w-[380px] rounded-full bg-[#8b5cf6]/[0.10] blur-[140px]" />
+      </div>
       {/* Top Bar */}
-      <header className="flex h-14 items-center justify-between border-b border-border px-4 md:px-8 bg-sidebar">
+      <header className="flex h-14 items-center justify-between border-b border-border px-4 md:px-8 bg-sidebar glass-surface">
         <div className="flex items-center gap-2.5">
           <img src="/kairo-emblem.svg" alt="Kairo" className="h-7 w-7 rounded-md" />
           <span className="text-[15px] font-medium">Kairo Setup</span>
@@ -114,7 +118,7 @@ export function OnboardingPage() {
       </header>
 
       {/* Progress Stepper */}
-      <div className="border-b border-border-subtle bg-sidebar/50 px-4 py-3">
+      <div className="border-b border-border-subtle bg-sidebar/60 glass-control px-4 py-3">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-2 overflow-x-auto">
           {STEPS.map((step, idx) => {
             const done = idx < stepIndex;

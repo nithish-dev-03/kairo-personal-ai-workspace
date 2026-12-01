@@ -48,3 +48,13 @@ class ChatProvider(Protocol):
     ) -> str:
         """Transcribe spoken audio bytes into plain text."""
         ...
+
+    def synthesize_speech(
+        self,
+        *,
+        text: str,
+        model: str,
+        voice: str = "Kore",
+    ) -> tuple[bytes, str]:
+        """Synthesize text into audio bytes and MIME type (e.g. audio/wav)."""
+        ...

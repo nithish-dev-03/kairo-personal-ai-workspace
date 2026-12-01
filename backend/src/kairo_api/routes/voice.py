@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from kairo_api.ai.providers.gemini import GeminiChatProvider
@@ -9,7 +9,7 @@ from kairo_api.db import get_db
 from kairo_api.errors import AppError
 from kairo_api.middleware import rate_limiter
 from kairo_api.routes.chat import _build_chat_dependencies
-from kairo_api.schemas import VoiceTranscribeResponse
+from kairo_api.schemas import VoiceTranscribeResponse, VoiceTtsRequest
 
 voice_router = APIRouter(
     prefix="/api/v1/voice",
@@ -86,3 +86,38 @@ async def transcribe_voice_audio(
         language=language.strip() or "en-US",
     )
     return VoiceTranscribeResponse(text=transcript, model=resolved_model)
+
+
+@voice_router.post("/tts")
+def synthesize_voice_tts(
+    request: Request,
+    payload: VoiceTtsRequest,
+    user: CurrentUser,
+    db: DbSession,
+) -> Response:
+    rate_limiter.check(f"voice:{user.id}:{request.client.host if request.client else 'local'}", limit=30)
+
+    cleaned_text = payload.text.strip()
+    if not cleaned_text:
+        raise AppError(
+            code="EMPTY_TTS_TEXT",
+            message="Response text cannot be empty for speech synthesis.",
+            status_code=400,
+        )
+
+    provider, _, provider_service = _build_chat_dependencies(db, user)
+    if isinstance(provider, GeminiChatProvider):
+        resolved_model = provider_service.resolve_tts_model(payload.model.strip())
+    else:
+        resolved_model = payload.model.strip() or "gemini-3.8-flash-tts"
+
+    audio_bytes, media_type = provider.synthesize_speech(
+        text=cleaned_text,
+        model=resolved_model,
+        voice=payload.voice,
+    )
+    return Response(
+        content=audio_bytes,
+        media_type=media_type,
+        headers={"X-Voice-Model": resolved_model},
+    )

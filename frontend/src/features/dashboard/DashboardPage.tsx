@@ -1,42 +1,33 @@
 import { useState, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  ArrowRight,
-  ArrowUp,
-  Bell,
-  BookOpen,
-  Bot,
-  Brain,
+  BarChart3,
+  Calendar,
   Check,
-  CheckCircle2,
-  Clock,
-  FileSpreadsheet,
-  FileText,
-  Gauge,
+  GitBranch,
+  Layers,
+  LayoutGrid,
   MessageSquare,
   Mic,
-  Paperclip,
-  Plus,
-  ShieldCheck,
+  MoreVertical,
   Sparkles,
+  Type,
+  Users,
+  Wallet,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { StatusBadge } from '@/components/common/status-badge';
 import { PageContainer } from '@/components/layout/page-container';
 import { FadeContent } from '@/components/reactbits/FadeContent';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { Progress } from '@/components/ui/progress';
-import { formatCompactNumber } from '@/lib/utils';
+import { cn, formatCompactNumber } from '@/lib/utils';
 import { useAssistantStore } from '@/store/useAssistantStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 
-const SUGGESTED_PROMPTS = [
-  'Summarize my workspace tasks and priorities',
-  'Search my memories for key engineering preferences',
-  'Summarize the latest indexed knowledge documents',
-];
+type TaskFilterTab = 'all' | 'today' | 'in_progress' | 'completed';
+
+const SPARKLINE_BARS = [42, 68, 52, 86, 62, 92, 58];
 
 export function DashboardPage() {
   const navigate = useNavigate();
@@ -57,19 +48,23 @@ export function DashboardPage() {
   const createConversation = useAssistantStore((s) => s.createConversation);
 
   const [quickPrompt, setQuickPrompt] = useState('');
+  const [taskTab, setTaskTab] = useState<TaskFilterTab>('all');
 
-  const pendingTasks = tasks.filter((t) => t.status !== 'completed').slice(0, 3);
-  const reminderTasks = tasks.filter((t) => t.reminder && t.status !== 'completed');
-  const recentConversations = conversations.slice(0, 2);
-  const topMemories = memories.slice(0, 2);
-  const recentDocs = documents.slice(0, 3);
-  const currentModelObj = availableModels.find(
-    (m) => m.id === dashboardModel,
-  );
+  const firstName = user.name.split(' ')[0] || 'there';
+  const pendingTasks = tasks.filter((t) => t.status !== 'completed');
+  const completedTasksCount = tasks.filter((t) => t.status === 'completed').length;
+  const totalVectors = collections.reduce((sum, col) => sum + col.totalVectors, 0);
   const totalConversationTokens = conversations.reduce(
     (sum, conv) => sum + conv.tokenCount,
     0,
   );
+
+  const filteredTableTasks = tasks
+    .filter((t) => (taskTab === 'all' ? true : t.status === taskTab))
+    .slice(0, 5);
+
+  const priorityTasks = pendingTasks.slice(0, 3);
+  const pillModels = availableModels.slice(0, 3);
 
   async function handleSendQuickPrompt() {
     const trimmed = quickPrompt.trim();
@@ -85,533 +80,523 @@ export function DashboardPage() {
     }
   }
 
-  function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+  function handleKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      handleSendQuickPrompt();
+      void handleSendQuickPrompt();
     }
   }
 
   return (
     <PageContainer>
-      {/* Welcome & Ambient Command Surface */}
       <FadeContent>
-        <section className="relative overflow-hidden rounded-xl border border-border-subtle bg-sidebar p-5 md:p-6">
-          <div className="flex flex-col gap-4">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-baseline sm:justify-between">
-              <div>
-                <div className="mb-1 flex items-center gap-2 font-mono text-[11px] text-secondary-foreground">
-                  <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-                  <span>Monday, Nov 30</span>
-                  <span className="text-muted-foreground">/</span>
-                  <span>Workspace synchronized</span>
-                </div>
-                <h1 className="text-2xl md:text-[30px] font-semibold tracking-[-0.02em] text-foreground">
-                  Good afternoon, {user.name.split(' ')[0]}.
-                </h1>
-                <p className="text-sm text-secondary-foreground">
-                  What would you like to work on today?
-                </p>
-              </div>
-
-              <div className="inline-flex items-center gap-2 self-start rounded-lg border border-border-subtle bg-surface px-3 py-1.5 font-mono text-[11px] text-secondary-foreground sm:self-auto">
-                <Sparkles className="h-3.5 w-3.5 text-primary" />
-                <span>
-                  Synapse: <span className="text-primary font-medium">Nominal</span>
-                </span>
-                <span className="h-3 w-px bg-border" />
-                <span>280ms simulated</span>
-              </div>
-            </div>
-
-            {/* Prominent AI Quick-Access Composer */}
-            <div className="rounded-xl border border-border bg-surface-elevated p-3 transition-colors focus-within:border-primary">
-              <div className="flex items-start gap-2.5 px-1">
-                <Brain className="mt-1 h-5 w-5 shrink-0 text-primary" />
-                <textarea
-                  rows={2}
-                  value={quickPrompt}
-                  onChange={(e) => setQuickPrompt(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  placeholder="Ask Kairo anything, search your knowledge, or create a task..."
-                  className="w-full resize-none bg-transparent text-sm leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none"
-                />
-              </div>
-
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-2.5">
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => navigate('/knowledge')}
-                    title="Attach knowledge context"
-                    className="rounded-md p-1.5 text-secondary-foreground hover:bg-surface-hover hover:text-foreground transition-colors"
-                  >
-                    <Paperclip className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigate('/voice')}
-                    title="Launch voice assistant"
-                    className="rounded-md p-1.5 text-secondary-foreground hover:bg-surface-hover hover:text-foreground transition-colors"
-                  >
-                    <Mic className="h-4 w-4" />
-                  </button>
-                  <div className="mx-1 h-4 w-px bg-border" />
-                  <select
-                    aria-label="Select Dashboard AI model"
-                    value={dashboardModel}
-                    onChange={(e) => setSectionModel('dashboard', e.target.value)}
-                    className="h-7 rounded-sm border border-border-subtle bg-surface px-2 font-mono text-[11px] text-foreground focus:border-primary focus:outline-none"
-                  >
-                    {availableModels.length === 0 && (
-                      <option value="" disabled>
-                        {provider.maskedKey ? 'Loading live models...' : 'Configure Gemini key in Settings'}
-                      </option>
-                    )}
-                    {availableModels.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <span className="hidden md:inline font-mono text-[11px] text-muted-foreground">
-                    ⌘ + Enter to execute
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-12 items-start">
+          {/* Left 8-Column Bento Stack */}
+          <div className="xl:col-span-8 space-y-5">
+            {/* Row 1: 3 KPI Bento Cards */}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              {/* Hero Violet Gradient KPI Card */}
+              <div className="kairo-hero-violet rounded-2xl border p-5 flex flex-col justify-between min-h-[144px]">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-[14px] font-medium text-white/95">
+                    AI Threads
                   </span>
-                  <Button size="sm" onClick={handleSendQuickPrompt} className="h-8 px-3">
-                    <span>Send</span>
-                    <ArrowUp className="h-3.5 w-3.5" />
-                  </Button>
+                  <div className="flex h-9 w-9 items-center justify-center rounded-full border border-white/25 bg-white/15 backdrop-blur-md text-white">
+                    <Users className="h-4 w-4" />
+                  </div>
+                </div>
+
+                <div className="my-1 text-3xl font-semibold tracking-tight text-white">
+                  {conversations.length}
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] text-white/80">
+                  <span className="truncate font-mono">
+                    {formatCompactNumber(totalConversationTokens)} ctx tokens
+                  </span>
+                  <span className="flex items-center gap-1 shrink-0">
+                    <span className="h-1.5 w-1.5 rounded-full bg-white/40" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                  </span>
                 </div>
               </div>
+
+              {/* Card 2: Knowledge Vectors */}
+              <Card className="p-5 flex flex-col justify-between min-h-[144px]">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-[14px] font-medium text-foreground">
+                    RAG Vectors
+                  </span>
+                  <div className="flex h-9 w-9 items-center justify-center rounded-full border border-border bg-surface-elevated text-foreground">
+                    <BarChart3 className="h-4 w-4 text-info" />
+                  </div>
+                </div>
+
+                <div className="my-1 text-3xl font-semibold tracking-tight text-foreground">
+                  {formatCompactNumber(totalVectors)}
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] text-secondary-foreground">
+                  <span className="truncate font-mono">
+                    {documents.length} docs · {collections.length} collections
+                  </span>
+                  <span className="flex items-center gap-1 shrink-0">
+                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-white/25" />
+                  </span>
+                </div>
+              </Card>
+
+              {/* Card 3: Active Tasks & Memories */}
+              <Card className="p-5 flex flex-col justify-between min-h-[144px]">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-[14px] font-medium text-foreground">
+                    Knowledge &amp; Tasks
+                  </span>
+                  <div className="flex h-9 w-9 items-center justify-center rounded-full border border-border bg-surface-elevated text-foreground">
+                    <Layers className="h-4 w-4 text-success" />
+                  </div>
+                </div>
+
+                <div className="my-1 text-3xl font-semibold tracking-tight text-foreground">
+                  {memories.length + tasks.length}
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] text-secondary-foreground">
+                  <span className="truncate font-mono">
+                    {pendingTasks.length} pending · {memories.length} memories
+                  </span>
+                  <span className="flex items-center gap-1 shrink-0">
+                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                  </span>
+                </div>
+              </Card>
             </div>
 
-            {/* Quick Prompt Suggestions & Quick Actions */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-                  Suggested
-                </span>
-                {SUGGESTED_PROMPTS.map((prompt) => (
+            {/* Row 2: Workspace Analytics + Activity Pulse */}
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
+              <Card className="md:col-span-5 p-5 flex flex-col justify-between space-y-4">
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface-elevated text-info">
+                      <BarChart3 className="h-4 w-4" />
+                    </div>
+                    <h2 className="text-[15px] font-medium text-foreground">
+                      Workspace Analytics
+                    </h2>
+                  </div>
+
+                  <div className="flex items-center gap-4 text-[11px] font-medium">
+                    <span className="inline-flex items-center gap-1.5 text-foreground">
+                      <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                      {provider.status === 'connected' ? 'Gemini Live' : 'Setup Needed'}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-secondary-foreground">
+                      <span className="h-1.5 w-1.5 rounded-full bg-info" />
+                      pgvector RAG
+                    </span>
+                  </div>
+
+                  <p className="text-xs leading-relaxed text-secondary-foreground">
+                    {documents.length > 0
+                      ? `Indexed ${documents.length} workspace document(s) across ${collections.length} collection(s) for grounded responses.`
+                      : 'Upload PDF, DOCX, or Markdown files in Knowledge Base to ground Gemini chat responses.'}
+                  </p>
+                </div>
+
+                <Button
+                  className="w-full rounded-full"
+                  onClick={() => navigate('/analytics')}
+                >
+                  Run Analysis
+                </Button>
+              </Card>
+
+              <Card className="md:col-span-7 p-5 flex flex-col justify-between space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-[15px] font-medium text-foreground">
+                      Context Telemetry
+                    </h2>
+                    <p className="text-[11px] text-secondary-foreground">
+                      Active model: {dashboardModel || 'Configure in Settings'}
+                    </p>
+                  </div>
+                  <div className="flex h-9 w-9 items-center justify-center rounded-full border border-border bg-surface-elevated text-success">
+                    <Wallet className="h-4 w-4" />
+                  </div>
+                </div>
+
+                {/* Stylized Vertical Activity Bars + Dashed Baseline */}
+                <div className="relative pt-2">
+                  <div className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-white/20" />
+                  <div className="relative flex h-20 items-end justify-between gap-2 px-1">
+                    {SPARKLINE_BARS.map((height, idx) => (
+                      <div
+                        key={idx}
+                        className={cn(
+                          'flex-1 rounded-t-md border border-border-subtle transition-all',
+                          idx === 5
+                            ? 'bg-gradient-to-t from-info/20 to-info/75 border-info/45'
+                            : 'bg-white/[0.06] hover:bg-white/[0.12]'
+                        )}
+                        style={{ height: `${height}%` }}
+                      />
+                    ))}
+                  </div>
+                  {/* Slider rail accent */}
+                  <div className="relative mt-2 h-1 w-full rounded-full bg-surface-elevated">
+                    <div className="h-full w-[64%] rounded-full bg-gradient-to-r from-info to-primary" />
+                    <span className="absolute left-[64%] top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-info shadow-[0_0_10px_rgba(56,189,248,0.65)]" />
+                  </div>
+                </div>
+
+                <div className="flex items-end justify-between pt-1">
+                  <div>
+                    <span className="text-[11px] text-muted-foreground block">
+                      Completed
+                    </span>
+                    <span className="text-lg font-semibold text-foreground">
+                      {completedTasksCount} tasks
+                    </span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-[11px] text-muted-foreground block">
+                      Context Pool
+                    </span>
+                    <span className="text-lg font-semibold text-foreground">
+                      {formatCompactNumber(totalConversationTokens)} tok
+                    </span>
+                  </div>
+                </div>
+              </Card>
+            </div>
+
+            {/* Row 3: Manage Tasks Table Bento Card */}
+            <Card className="p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-[16px] font-medium text-foreground">
+                  Manage Tasks
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => navigate('/tasks')}
+                  aria-label="Open Tasks workspace"
+                  className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface-elevated text-secondary-foreground hover:border-primary/50 hover:text-foreground transition-colors"
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    { id: 'all', label: 'All', count: tasks.length },
+                    {
+                      id: 'today',
+                      label: 'Today',
+                      count: tasks.filter((t) => t.status === 'today').length,
+                    },
+                    {
+                      id: 'in_progress',
+                      label: 'Active',
+                      count: tasks.filter((t) => t.status === 'in_progress').length,
+                    },
+                    {
+                      id: 'completed',
+                      label: 'Completed',
+                      count: completedTasksCount,
+                    },
+                  ] as const
+                ).map((tab) => (
                   <button
-                    key={prompt}
+                    key={tab.id}
                     type="button"
-                    onClick={() => setQuickPrompt(prompt)}
-                    className="rounded-sm border border-border-subtle bg-surface px-2.5 py-1 text-xs text-secondary-foreground transition-colors hover:border-primary/40 hover:bg-primary-muted/40 hover:text-primary"
+                    onClick={() => setTaskTab(tab.id)}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-all',
+                      taskTab === tab.id
+                        ? 'border border-white/25 bg-white/[0.08] text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                        : 'border border-transparent text-secondary-foreground hover:bg-surface-hover hover:text-foreground'
+                    )}
                   >
-                    {prompt}
+                    <span>{tab.label}</span>
+                    {tab.count > 0 && (
+                      <span className="rounded-full bg-surface-elevated px-1.5 py-0.2 font-mono text-[10px] text-secondary-foreground">
+                        {tab.count}
+                      </span>
+                    )}
                   </button>
                 ))}
               </div>
 
-              <div className="flex items-center gap-1.5">
-                <Button variant="secondary" size="sm" onClick={() => navigate('/tasks')}>
-                  <Plus className="h-3.5 w-3.5 text-primary" />
-                  <span>New Task</span>
-                </Button>
-                <Button variant="secondary" size="sm" onClick={() => navigate('/knowledge')}>
-                  <span>Upload Doc</span>
-                </Button>
+              {filteredTableTasks.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border bg-surface-lowest p-6 text-center text-xs text-muted-foreground">
+                  No tasks match this filter. Create tasks in the Tasks workspace.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-border-subtle text-[11px] font-medium text-muted-foreground">
+                        <th className="pb-2.5 pr-3 font-normal">Task</th>
+                        <th className="pb-2.5 px-3 font-normal hidden sm:table-cell">Tag</th>
+                        <th className="pb-2.5 px-3 font-normal">Due</th>
+                        <th className="pb-2.5 px-3 font-normal">Priority</th>
+                        <th className="pb-2.5 pl-3 text-right font-normal">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border-subtle text-xs">
+                      {filteredTableTasks.map((task) => (
+                        <tr
+                          key={task.id}
+                          className="group transition-colors hover:bg-surface-hover/40"
+                        >
+                          <td className="py-3 pr-3">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void toggleTaskStatus(task.id);
+                                  toast.success(`Updated "${task.title}"`);
+                                }}
+                                aria-label={`Mark ${task.title} complete`}
+                                className={cn(
+                                  'flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors',
+                                  task.status === 'completed'
+                                    ? 'border-primary bg-primary text-white'
+                                    : 'border-border bg-surface-elevated text-transparent hover:border-primary hover:text-primary'
+                                )}
+                              >
+                                <Check className="h-3 w-3" />
+                              </button>
+                              <div className="min-w-0">
+                                <p
+                                  className={cn(
+                                    'truncate font-medium text-foreground',
+                                    task.status === 'completed' && 'line-through text-muted-foreground'
+                                  )}
+                                >
+                                  {task.title}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 hidden sm:table-cell">
+                            <span className="font-mono text-[11px] text-secondary-foreground">
+                              {task.tags[0] ? `#${task.tags[0]}` : 'general'}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap font-mono text-[11px] text-secondary-foreground">
+                            {task.dueTimeLabel}
+                          </td>
+                          <td className="py-3 px-3">
+                            <Badge
+                              variant={
+                                task.priority === 'high'
+                                  ? 'destructive'
+                                  : task.priority === 'medium'
+                                    ? 'default'
+                                    : 'success'
+                              }
+                              className="capitalize text-[10px]"
+                            >
+                              {task.priority}
+                            </Badge>
+                          </td>
+                          <td className="py-3 pl-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => navigate('/tasks')}
+                              aria-label={`Open ${task.title}`}
+                              className="rounded-md p-1 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                            >
+                              <MoreVertical className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Card>
+          </div>
+
+          {/* Right 4-Column Stack: Priority Tasks + Signature Hero AI Assistant Card */}
+          <div className="xl:col-span-4 space-y-5">
+            {/* Priority Tasks Bento Card */}
+            <Card className="p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-[16px] font-medium text-foreground">
+                  Priority tasks
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => navigate('/tasks')}
+                  className="text-xs font-medium text-primary hover:underline"
+                >
+                  See All
+                </button>
+              </div>
+
+              {priorityTasks.length === 0 ? (
+                <p className="rounded-xl bg-surface-lowest p-4 text-center text-xs text-muted-foreground">
+                  All priority tasks are cleared.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {priorityTasks.map((task) => (
+                    <button
+                      key={task.id}
+                      type="button"
+                      onClick={() => navigate('/tasks')}
+                      className="w-full rounded-xl border border-border-subtle bg-surface-lowest/70 p-3 text-left transition-colors hover:border-primary/40 hover:bg-surface-hover/50 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="flex items-center gap-2 font-medium text-foreground truncate">
+                          <span className="h-3.5 w-3.5 shrink-0 rounded-full border-2 border-primary/70 border-t-transparent" />
+                          <span className="truncate">{task.title}</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1 shrink-0 font-mono text-[10px] text-secondary-foreground">
+                          <Calendar className="h-3 w-3 text-primary" />
+                          {task.dueTimeLabel}
+                        </span>
+                      </div>
+                      <p className="truncate text-[11px] text-muted-foreground pl-5">
+                        {task.description || `Priority: ${task.priority} · Click to inspect`}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </Card>
+
+            {/* SIGNATURE HERO AI ASSISTANT CARD ("Hi, ... How can I help you?") */}
+            <div className="kairo-hero-violet rounded-2xl border p-5 space-y-5">
+              <div className="text-center space-y-1 pt-1">
+                <p className="text-xs font-medium text-white/80">
+                  Hi, {firstName} 👋
+                </p>
+                <h2 className="text-[22px] font-semibold tracking-tight text-white">
+                  How can I help you?
+                </h2>
+              </div>
+
+              {/* Model Pill Switcher */}
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                {pillModels.length > 0 ? (
+                  pillModels.map((model) => {
+                    const active = dashboardModel === model.id;
+                    return (
+                      <button
+                        key={model.id}
+                        type="button"
+                        onClick={() => setSectionModel('dashboard', model.id)}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium backdrop-blur-md transition-all',
+                          active
+                            ? 'border-white/50 bg-white/25 text-white shadow-[0_0_16px_rgba(255,255,255,0.2)]'
+                            : 'border-white/20 bg-white/10 text-white/80 hover:bg-white/20 hover:text-white'
+                        )}
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        <span className="truncate max-w-[110px]">{model.name}</span>
+                      </button>
+                    );
+                  })
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => navigate('/settings?tab=providers')}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3 py-1 text-[11px] text-white/90 hover:bg-white/20"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    <span>Connect Gemini Model in Settings</span>
+                  </button>
+                )}
+              </div>
+
+              {/* 2x2 Action Frosted Glass Tiles */}
+              <div className="grid grid-cols-2 gap-3">
+                {[
+                  {
+                    title: 'Text Assistance',
+                    icon: Type,
+                    accent: 'text-sky-300',
+                    route: '/assistant',
+                  },
+                  {
+                    title: 'Process Automation',
+                    icon: GitBranch,
+                    accent: 'text-emerald-300',
+                    route: '/workflows',
+                  },
+                  {
+                    title: 'RAG Knowledge',
+                    icon: LayoutGrid,
+                    accent: 'text-amber-300',
+                    route: '/knowledge',
+                  },
+                  {
+                    title: 'Voice Capture',
+                    icon: Mic,
+                    accent: 'text-violet-200',
+                    route: '/voice',
+                  },
+                ].map((tile) => {
+                  const Icon = tile.icon;
+                  return (
+                    <button
+                      key={tile.title}
+                      type="button"
+                      onClick={() => navigate(tile.route)}
+                      className="group flex flex-col justify-between gap-4 rounded-xl border border-white/15 bg-white/[0.08] p-3.5 text-left backdrop-blur-md transition-all hover:border-white/30 hover:bg-white/[0.15]"
+                    >
+                      <div
+                        className={cn(
+                          'flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-black/25',
+                          tile.accent,
+                        )}
+                      >
+                        <Icon className="h-4 w-4" />
+                      </div>
+                      <span className="text-xs font-medium text-white">
+                        {tile.title}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Quick AI Prompt Pill Input */}
+              <div className="flex items-center gap-2 rounded-full border border-white/25 bg-[#0e0b22]/65 pl-4 pr-1.5 py-1.5 backdrop-blur-md focus-within:border-white/55">
+                <input
+                  type="text"
+                  value={quickPrompt}
+                  onChange={(e) => setQuickPrompt(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  placeholder="Ask Something..."
+                  className="flex-1 bg-transparent text-xs text-white placeholder:text-white/55 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleSendQuickPrompt()}
+                  disabled={!quickPrompt.trim()}
+                  aria-label="Send prompt to Assistant"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full kairo-violet-cta text-white transition-transform hover:scale-105 disabled:opacity-50"
+                >
+                  <MessageSquare className="h-3.5 w-3.5" />
+                </button>
               </div>
             </div>
           </div>
-        </section>
+        </div>
       </FadeContent>
-
-      {/* Asymmetric 12-Column Grid */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
-        {/* Left Primary Column (8 cols) */}
-        <div className="lg:col-span-8 space-y-6">
-          {/* Active & In-Flight Tasks */}
-          <Card className="bg-sidebar p-4">
-            <div className="mb-3 flex items-center justify-between border-b border-border-subtle pb-3">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 text-primary" />
-                <h2 className="text-[15px] font-medium text-foreground">
-                  Active &amp; In-Flight Tasks
-                </h2>
-                <span className="rounded-full bg-surface px-2 py-0.5 font-mono text-[11px] text-secondary-foreground">
-                  {pendingTasks.length} pending
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigate('/tasks')}
-                className="inline-flex items-center gap-1 text-xs font-medium text-secondary-foreground hover:text-primary transition-colors"
-              >
-                <span>View All</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-
-            <div className="space-y-1.5">
-              {pendingTasks.map((task) => (
-                <div
-                  key={task.id}
-                  className="group flex items-center justify-between gap-3 rounded-lg border border-transparent bg-surface px-3 py-2.5 transition-colors hover:border-border-subtle hover:bg-surface-hover"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        toggleTaskStatus(task.id);
-                        toast.success(`Updated "${task.title}"`);
-                      }}
-                      aria-label={`Mark ${task.title} complete`}
-                      className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border border-border bg-surface-elevated text-transparent hover:border-primary hover:text-primary/60 transition-colors"
-                    >
-                      <Check className="h-3 w-3" />
-                    </button>
-                    <div className="min-w-0">
-                      <p className="truncate text-sm text-foreground">{task.title}</p>
-                      <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-secondary-foreground">
-                        {task.tags.map((tag, idx) => (
-                          <span key={tag} className={idx === 0 ? 'text-primary' : ''}>
-                            #{tag}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2.5 shrink-0">
-                    <Badge
-                      variant={
-                        task.priority === 'high'
-                          ? 'destructive'
-                          : task.priority === 'medium'
-                            ? 'default'
-                            : 'secondary'
-                      }
-                      className="capitalize"
-                    >
-                      {task.priority}
-                    </Badge>
-                    <span className="hidden sm:inline font-mono text-[11px] text-secondary-foreground">
-                      {task.dueTimeLabel}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </Card>
-
-          {/* Recent Conversations */}
-          <Card className="bg-sidebar p-4">
-            <div className="mb-3 flex items-center justify-between border-b border-border-subtle pb-3">
-              <div className="flex items-center gap-2">
-                <MessageSquare className="h-4 w-4 text-primary" />
-                <h2 className="text-[15px] font-medium text-foreground">
-                  Recent Conversations
-                </h2>
-              </div>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => {
-                  createConversation();
-                  navigate('/assistant');
-                }}
-                aria-label="Start new conversation"
-              >
-                <Plus className="h-4 w-4" />
-              </Button>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {recentConversations.map((conv) => (
-                <button
-                  key={conv.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveConversation(conv.id);
-                    navigate('/assistant');
-                  }}
-                  className="group flex flex-col justify-between gap-4 rounded-lg border border-border-subtle bg-surface p-3.5 text-left transition-colors hover:border-primary/40 hover:bg-surface-hover"
-                >
-                  <div>
-                    <div className="mb-2 flex items-center justify-between">
-                      <Badge variant="elevated" className="font-mono text-[10px]">
-                        {conv.tag}
-                      </Badge>
-                      <span className="font-mono text-[11px] text-muted-foreground">
-                        {conv.updatedAt}
-                      </span>
-                    </div>
-                    <h3 className="line-clamp-1 text-sm font-medium text-foreground group-hover:text-primary transition-colors">
-                      {conv.title}
-                    </h3>
-                    <p className="mt-1 line-clamp-2 text-xs text-secondary-foreground">
-                      {conv.preview}
-                    </p>
-                  </div>
-                  <div className="flex items-center justify-between border-t border-border-subtle pt-2.5 font-mono text-[11px] text-muted-foreground">
-                    <span>{formatCompactNumber(conv.tokenCount)} tokens</span>
-                    <span className="inline-flex items-center gap-1 text-secondary-foreground group-hover:text-primary">
-                      Continue <ArrowRight className="h-3 w-3" />
-                    </span>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </Card>
-
-          {/* Workspace AI & RAG Health */}
-          <Card className="bg-sidebar p-4">
-            <div className="mb-3 flex items-center justify-between border-b border-border-subtle pb-3">
-              <div className="flex items-center gap-2">
-                <Bot className="h-4 w-4 text-primary" />
-                <h2 className="text-[15px] font-medium text-foreground">
-                  AI Pipeline &amp; Retrieval
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigate('/settings?tab=providers')}
-                className="font-mono text-[11px] text-secondary-foreground hover:text-primary"
-              >
-                Provider Settings →
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              <div className="flex flex-col justify-between gap-3 rounded-lg bg-surface p-3 sm:flex-row sm:items-center">
-                <div className="flex items-start gap-3 min-w-0">
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary-muted text-primary">
-                    <Sparkles className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium text-foreground">
-                        Google Gemini Gateway
-                      </span>
-                      <StatusBadge
-                        label={provider.status === 'connected' ? 'Connected' : provider.status}
-                        tone={provider.status === 'connected' ? 'success' : 'warning'}
-                      />
-                    </div>
-                    <p className="truncate text-xs text-secondary-foreground">
-                      {provider.maskedKey
-                        ? `${availableModels.length} live generateContent model(s) discovered`
-                        : 'Add your encrypted Gemini API key in Settings to enable chat & embeddings'}
-                    </p>
-                  </div>
-                </div>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => navigate('/settings?tab=providers')}
-                >
-                  {provider.maskedKey ? 'Manage Key' : 'Connect Key'}
-                </Button>
-              </div>
-
-              <div className="flex flex-col justify-between gap-3 rounded-lg bg-surface p-3 sm:flex-row sm:items-center">
-                <div className="flex items-start gap-3 min-w-0">
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-elevated text-secondary-foreground">
-                    <ShieldCheck className="h-4 w-4 text-primary" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium text-foreground">
-                        Scoped pgvector Memory &amp; Knowledge
-                      </span>
-                      <StatusBadge label="Isolated" tone="active" />
-                    </div>
-                    <p className="truncate text-xs text-secondary-foreground">
-                      {memories.length} memories · {collections.length} collections · {documents.length} documents
-                    </p>
-                  </div>
-                </div>
-                <Button variant="secondary" size="sm" onClick={() => navigate('/knowledge')}>
-                  Browse RAG
-                </Button>
-              </div>
-            </div>
-          </Card>
-        </div>
-
-        {/* Right Context & Telemetry Column (4 cols) */}
-        <div className="lg:col-span-4 space-y-6">
-          {/* Memory Overview */}
-          <Card className="bg-sidebar p-4">
-            <div className="mb-3 flex items-center justify-between border-b border-border-subtle pb-3">
-              <div className="flex items-center gap-2">
-                <Brain className="h-4 w-4 text-primary" />
-                <h2 className="text-[15px] font-medium text-foreground">Memory Insights</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigate('/memory')}
-                className="font-mono text-[11px] text-primary hover:underline"
-              >
-                {memories.length} active →
-              </button>
-            </div>
-            <div className="space-y-2.5">
-              {topMemories.map((mem) => (
-                <div key={mem.id} className="rounded-lg bg-surface p-3 space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-[11px] capitalize text-secondary-foreground">
-                      {mem.category}
-                    </span>
-                    <Badge variant="default" className="font-mono text-[10px]">
-                      {mem.confidence}% match
-                    </Badge>
-                  </div>
-                  <p className="text-[13px] leading-snug text-foreground">
-                    &ldquo;{mem.content}&rdquo;
-                  </p>
-                  <p className="font-mono text-[11px] text-muted-foreground">
-                    Source: {mem.source}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </Card>
-
-          {/* Upcoming Reminders */}
-          <Card className="bg-sidebar p-4">
-            <div className="mb-3 flex items-center justify-between border-b border-border-subtle pb-3">
-              <div className="flex items-center gap-2">
-                <Bell className="h-4 w-4 text-primary" />
-                <h2 className="text-[15px] font-medium text-foreground">
-                  Upcoming Reminders
-                </h2>
-              </div>
-              <span className="font-mono text-[11px] text-muted-foreground">
-                {reminderTasks.length} scheduled
-              </span>
-            </div>
-            <div className="space-y-2">
-              {reminderTasks.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex items-center justify-between rounded-lg bg-surface px-3 py-2 text-xs"
-                >
-                  <div className="min-w-0 pr-2">
-                    <p className="truncate font-medium text-foreground">{item.title}</p>
-                    <p className="font-mono text-[11px] text-secondary-foreground">
-                      {item.dueTimeLabel}
-                    </p>
-                  </div>
-                  <span className="inline-flex items-center gap-1 rounded-sm bg-primary-muted px-2 py-0.5 font-mono text-[11px] text-primary shrink-0">
-                    <Clock className="h-3 w-3" />
-                    {item.reminder}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </Card>
-
-          {/* Knowledge Base Overview */}
-          <Card className="bg-sidebar p-4">
-            <div className="mb-3 flex items-center justify-between border-b border-border-subtle pb-3">
-              <div className="flex items-center gap-2">
-                <BookOpen className="h-4 w-4 text-primary" />
-                <h2 className="text-[15px] font-medium text-foreground">
-                  Knowledge Chunks
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigate('/knowledge')}
-                className="text-xs text-secondary-foreground hover:text-primary"
-              >
-                Import
-              </button>
-            </div>
-            <div className="space-y-2">
-              {recentDocs.length === 0 ? (
-                <p className="rounded-lg bg-surface px-3 py-4 text-center text-xs text-muted-foreground">
-                  No documents uploaded yet. Import files in Knowledge Base to enable RAG.
-                </p>
-              ) : (
-                recentDocs.map((doc) => (
-                  <div
-                    key={doc.id}
-                    className="flex items-center justify-between gap-2 rounded-lg bg-surface px-3 py-2"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      {doc.fileType === 'csv' ? (
-                        <FileSpreadsheet className="h-4 w-4 shrink-0 text-secondary-foreground" />
-                      ) : (
-                        <FileText className="h-4 w-4 shrink-0 text-primary" />
-                      )}
-                      <div className="min-w-0">
-                        <p className="truncate font-mono text-xs text-foreground">
-                          {doc.filename}
-                        </p>
-                        <p className="font-mono text-[11px] text-muted-foreground">
-                          {doc.vectorCount} chunks · {doc.sizeLabel}
-                        </p>
-                      </div>
-                    </div>
-                    <StatusBadge
-                      label={doc.status === 'indexed' ? 'Indexed' : doc.status}
-                      tone={doc.status === 'indexed' ? 'active' : 'warning'}
-                      pulse={doc.status === 'processing'}
-                    />
-                  </div>
-                ))
-              )}
-            </div>
-          </Card>
-
-          {/* Provider Status & Usage Summary */}
-          <Card className="bg-sidebar p-4 space-y-3">
-            <div className="flex items-center justify-between border-b border-border-subtle pb-3">
-              <div className="flex items-center gap-2">
-                <Gauge className="h-4 w-4 text-primary" />
-                <h2 className="text-[15px] font-medium text-foreground">
-                  Provider &amp; Tokens
-                </h2>
-              </div>
-              <StatusBadge
-                label={provider.status === 'connected' ? 'Active' : provider.status}
-                tone={provider.status === 'connected' ? 'success' : 'warning'}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-baseline justify-between text-xs">
-                <span className="text-secondary-foreground">Conversation Token Context</span>
-                <span className="font-mono text-foreground">
-                  {formatCompactNumber(totalConversationTokens)} tokens
-                </span>
-              </div>
-              <Progress value={Math.min(100, Math.round((totalConversationTokens / 128_000) * 100))} />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5 pt-1">
-              <div className="rounded-lg bg-surface p-2.5">
-                <span className="font-mono text-[11px] text-muted-foreground">Selected Model</span>
-                <p className="mt-0.5 truncate text-sm font-medium text-foreground">
-                  {currentModelObj?.name ?? (provider.selectedModel || 'Not selected')}
-                </p>
-              </div>
-              <div className="rounded-lg bg-surface p-2.5">
-                <span className="font-mono text-[11px] text-muted-foreground">Conversations</span>
-                <p className="mt-0.5 font-mono text-sm font-medium text-primary">
-                  {conversations.length} active
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between pt-1 font-mono text-[11px] text-muted-foreground">
-              <span>Live workspace metrics</span>
-              <button
-                type="button"
-                onClick={() => navigate('/settings')}
-                className="text-secondary-foreground hover:text-primary"
-              >
-                Configure →
-              </button>
-            </div>
-          </Card>
-        </div>
-      </div>
     </PageContainer>
   );
 }

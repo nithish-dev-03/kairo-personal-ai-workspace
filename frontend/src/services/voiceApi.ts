@@ -1,4 +1,4 @@
-import { apiRequest } from './apiClient';
+import { apiRequest, apiStreamRequest } from './apiClient';
 
 export interface VoiceTranscribeResponse {
   text: string;
@@ -28,4 +28,28 @@ export async function transcribeVoiceAudio(
     body: formData,
     timeoutMs: 60_000,
   });
+}
+
+export async function synthesizeVoiceSpeech(
+  text: string,
+  options?: {
+    model?: string;
+    voice?: string;
+    signal?: AbortSignal;
+  },
+): Promise<Blob> {
+  const response = await apiStreamRequest('/voice/tts', {
+    method: 'POST',
+    headers: {
+      Accept: 'audio/wav, */*',
+    },
+    body: {
+      text,
+      model: options?.model ?? '',
+      voice: options?.voice ?? 'Kore',
+    },
+    timeoutMs: 60_000,
+    signal: options?.signal,
+  });
+  return response.blob();
 }

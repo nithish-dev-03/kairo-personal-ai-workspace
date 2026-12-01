@@ -246,6 +246,12 @@ class VoiceTranscribeResponse(APIModel):
     model: str
 
 
+class VoiceTtsRequest(APIModel):
+    text: str = Field(min_length=1, max_length=12_000)
+    model: str = ""
+    voice: str = Field(default="Kore", min_length=1, max_length=64)
+
+
 # --- Knowledge Base ---
 
 

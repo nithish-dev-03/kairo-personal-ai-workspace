@@ -404,31 +404,40 @@ export function SettingsPage() {
                     {(
                       [
                         { id: 'assistant', label: 'AI Assistant (Text Chat)' },
+                        { id: 'transcribe', label: 'Speech Transcribe (Audio Input)' },
+                        { id: 'tts', label: 'Text-to-Speech (Speaker Output)' },
                         { id: 'voice', label: 'Voice Interface' },
                         { id: 'dashboard', label: 'Dashboard Quick Prompt' },
                         { id: 'knowledge', label: 'Knowledge Base (RAG)' },
                         { id: 'workflows', label: 'Workflows Pipeline' },
                       ] satisfies Array<{ id: ModelSection; label: string }>
-                    ).map((sec) => (
-                      <div key={sec.id} className="space-y-1">
-                        <Label htmlFor={`sec-model-${sec.id}`}>{sec.label}</Label>
-                        <select
-                          id={`sec-model-${sec.id}`}
-                          value={getSectionModel(sec.id)}
-                          onChange={(e) => {
-                            setSectionModel(sec.id, e.target.value);
-                            toast.success(`Updated ${sec.label} model`);
-                          }}
-                          className="h-9 w-full rounded-lg border border-border bg-surface px-3 text-xs text-foreground focus:border-primary focus:outline-none"
-                        >
-                          {availableModels.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.name} ({m.contextWindow})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    ))}
+                    ).map((sec) => {
+                      const ttsModels = availableModels.filter((m) =>
+                        m.id.toLowerCase().includes('tts'),
+                      );
+                      const options =
+                        sec.id === 'tts' && ttsModels.length > 0 ? ttsModels : availableModels;
+                      return (
+                        <div key={sec.id} className="space-y-1">
+                          <Label htmlFor={`sec-model-${sec.id}`}>{sec.label}</Label>
+                          <select
+                            id={`sec-model-${sec.id}`}
+                            value={getSectionModel(sec.id)}
+                            onChange={(e) => {
+                              setSectionModel(sec.id, e.target.value);
+                              toast.success(`Updated ${sec.label} model`);
+                            }}
+                            className="h-9 w-full rounded-lg border border-border bg-surface px-3 text-xs text-foreground focus:border-primary focus:outline-none"
+                          >
+                            {options.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.name} ({m.contextWindow})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}
