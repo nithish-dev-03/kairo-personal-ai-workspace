@@ -188,6 +188,10 @@ class ConversationUpdate(APIModel):
     model: str | None = None
 
 
+class MessageUpdate(APIModel):
+    content: str = Field(min_length=1, max_length=20_000)
+
+
 class ChatCitation(APIModel):
     id: str
     label: str
@@ -225,6 +229,7 @@ class ChatRequest(APIModel):
 class RegenerateRequest(APIModel):
     conversation_id: str
     model: str = ""
+    user_message_id: str | None = None
 
 
 class TokenUsage(APIModel):
@@ -249,7 +254,23 @@ class VoiceTranscribeResponse(APIModel):
 class VoiceTtsRequest(APIModel):
     text: str = Field(min_length=1, max_length=12_000)
     model: str = ""
-    voice: str = Field(default="Kore", min_length=1, max_length=64)
+    voice: str = Field(default="Kore", min_length=1, max_length=120)
+
+
+class GeminiVoiceResponse(APIModel):
+    id: str
+    display_name: str
+    language_code: str = ""
+    accent: str = ""
+    gender: str = ""
+    pitch: str = ""
+    persona: str = ""
+    description: str = ""
+    voice_type: str = "prebuilt"
+
+
+class GeminiVoicesResponse(APIModel):
+    voices: list[GeminiVoiceResponse]
 
 
 # --- Knowledge Base ---

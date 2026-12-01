@@ -1,17 +1,21 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Bookmark,
   Brain,
+  Check,
   Copy,
   FileText,
   GitFork,
   Loader2,
+  Pencil,
   RefreshCw,
   Square,
   Terminal,
   ThumbsDown,
   ThumbsUp,
+  Trash2,
   Volume2,
+  X,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -30,6 +34,12 @@ interface ChatMessageListProps {
   onSpeak?: (msgId: string, content: string) => void;
   onRegenerate: () => void;
   onFeedback: (msgId: string, feedback: 'up' | 'down' | null) => void;
+  onEditMessage?: (
+    msgId: string,
+    content: string,
+    options?: { regenerate?: boolean },
+  ) => Promise<void>;
+  onDeleteMessage?: (msgId: string) => Promise<void>;
   onFork: (titleHint: string) => void;
   onSelectSuggestion: (text: string) => void;
 }
@@ -42,14 +52,76 @@ export function ChatMessageList({
   onSpeak,
   onRegenerate,
   onFeedback,
+  onEditMessage,
+  onDeleteMessage,
   onFork,
   onSelectSuggestion,
 }: ChatMessageListProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [savingEditId, setSavingEditId] = useState<string | null>(null);
+  const [deletingMsgId, setDeletingMsgId] = useState<string | null>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, isStreaming]);
+
+  useEffect(() => {
+    if (editingMsgId && !messages.some((m) => m.id === editingMsgId)) {
+      setEditingMsgId(null);
+      setEditDraft('');
+    }
+  }, [editingMsgId, messages]);
+
+  function startEditing(msg: ChatMessage) {
+    if (isStreaming || savingEditId || deletingMsgId) return;
+    setEditingMsgId(msg.id);
+    setEditDraft(msg.content);
+  }
+
+  function cancelEditing() {
+    setEditingMsgId(null);
+    setEditDraft('');
+  }
+
+  async function submitEdit(msg: ChatMessage, regenerate = false) {
+    if (!onEditMessage) return;
+    const clean = editDraft.trim();
+    if (!clean) {
+      toast.error('Message cannot be empty');
+      return;
+    }
+    setSavingEditId(msg.id);
+    try {
+      await onEditMessage(msg.id, clean, { regenerate });
+      setEditingMsgId(null);
+      setEditDraft('');
+      toast.success(
+        regenerate ? 'Prompt updated and response regenerated' : 'Message updated',
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to update message');
+    } finally {
+      setSavingEditId(null);
+    }
+  }
+
+  async function handleDelete(msgId: string) {
+    if (!onDeleteMessage || isStreaming || deletingMsgId) return;
+    setDeletingMsgId(msgId);
+    try {
+      await onDeleteMessage(msgId);
+      if (editingMsgId === msgId) {
+        cancelEditing();
+      }
+      toast.success('Message deleted');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to delete message');
+    } finally {
+      setDeletingMsgId(null);
+    }
+  }
 
   async function handleCopyMessage(text: string) {
     try {
@@ -100,17 +172,104 @@ export function ChatMessageList({
           msg.role === 'assistant' && index === messages.length - 1;
 
         if (msg.role === 'user') {
+          const isEditingUser = editingMsgId === msg.id;
           return (
             <FadeContent key={msg.id} yOffset={4}>
-              <div className="ml-auto flex max-w-2xl flex-col items-end">
+              <div className="group ml-auto flex max-w-2xl flex-col items-end">
                 <div className="mb-1 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
                   <span>You</span>
                   <span>·</span>
                   <span>{msg.timestamp}</span>
+                  {!isEditingUser && (onEditMessage || onDeleteMessage) && (
+                    <div className="ml-1 flex items-center gap-0.5 opacity-75 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                      {onEditMessage && (
+                        <button
+                          type="button"
+                          disabled={isStreaming || savingEditId !== null}
+                          onClick={() => startEditing(msg)}
+                          aria-label="Edit message"
+                          title="Edit message"
+                          className="rounded p-1 text-secondary-foreground hover:bg-surface hover:text-foreground disabled:opacity-40 transition-colors"
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                      )}
+                      {onDeleteMessage && (
+                        <button
+                          type="button"
+                          disabled={isStreaming || deletingMsgId === msg.id}
+                          onClick={() => void handleDelete(msg.id)}
+                          aria-label="Delete message"
+                          title="Delete message"
+                          className="rounded p-1 text-secondary-foreground hover:bg-surface hover:text-destructive disabled:opacity-40 transition-colors"
+                        >
+                          {deletingMsgId === msg.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Trash2 className="h-3 w-3" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
-                <div className="rounded-2xl rounded-tr-sm border border-border bg-surface-elevated glass-control px-4 py-3 text-sm leading-relaxed text-foreground whitespace-pre-wrap">
-                  {msg.content}
-                </div>
+                {isEditingUser ? (
+                  <div className="w-full min-w-[280px] rounded-2xl rounded-tr-sm border border-primary/40 bg-surface-elevated glass-control p-3 space-y-2.5">
+                    <textarea
+                      aria-label="Edit message text"
+                      rows={3}
+                      value={editDraft}
+                      onChange={(e) => setEditDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          cancelEditing();
+                        } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                          e.preventDefault();
+                          void submitEdit(msg, true);
+                        }
+                      }}
+                      className="w-full resize-y rounded-lg border border-border-subtle bg-sidebar px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none"
+                    />
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={savingEditId === msg.id}
+                        onClick={cancelEditing}
+                        className="inline-flex items-center gap-1 rounded-lg border border-border-subtle px-2.5 py-1 text-xs text-secondary-foreground hover:bg-surface hover:text-foreground"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        <span>Cancel</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingEditId === msg.id || !editDraft.trim()}
+                        onClick={() => void submitEdit(msg, false)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-surface disabled:opacity-50"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        <span>Save</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingEditId === msg.id || !editDraft.trim()}
+                        onClick={() => void submitEdit(msg, true)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                      >
+                        {savingEditId === msg.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        )}
+                        <span>Save &amp; Resend</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-2xl rounded-tr-sm border border-border bg-surface-elevated glass-control px-4 py-3 text-sm leading-relaxed text-foreground whitespace-pre-wrap">
+                    {msg.content}
+                  </div>
+                )}
               </div>
             </FadeContent>
           );
@@ -311,6 +470,23 @@ export function ChatMessageList({
                               ? 'Stop'
                               : 'Speak'}
                         </span>
+                      </button>
+                    )}
+                    {onDeleteMessage && (
+                      <button
+                        type="button"
+                        disabled={isStreaming || deletingMsgId === msg.id}
+                        onClick={() => void handleDelete(msg.id)}
+                        aria-label="Delete message"
+                        title="Delete message"
+                        className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-secondary-foreground hover:bg-surface hover:text-destructive disabled:opacity-50 transition-colors"
+                      >
+                        {deletingMsgId === msg.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="h-3.5 w-3.5" />
+                        )}
+                        <span>Delete</span>
                       </button>
                     )}
                     <button

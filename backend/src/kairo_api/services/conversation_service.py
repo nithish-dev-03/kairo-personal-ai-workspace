@@ -3,9 +3,10 @@ from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
+from kairo_api.errors import AppError
 from kairo_api.models import Conversation, Message
 from kairo_api.repositories import ConversationRepository, Repository
-from kairo_api.schemas import ConversationCreate, ConversationUpdate
+from kairo_api.schemas import ConversationCreate, ConversationUpdate, MessageUpdate
 
 
 class ConversationService:
@@ -59,3 +60,49 @@ class ConversationService:
     def delete(self, conversation_id: str) -> None:
         conversation = self.get(conversation_id)
         self.repository.delete(conversation)
+
+    def _get_message(self, conversation_id: str, message_id: str) -> tuple[Conversation, Message]:
+        conversation = self.get(conversation_id)
+        message = self.message_repository.get_message(
+            conversation_id=conversation.id,
+            message_id=message_id,
+        )
+        if message is None:
+            raise AppError(
+                code="MESSAGE_NOT_FOUND",
+                message="Message not found",
+                status_code=404,
+            )
+        return conversation, message
+
+    def update_message(
+        self,
+        conversation_id: str,
+        message_id: str,
+        payload: MessageUpdate,
+    ) -> Message:
+        conversation, message = self._get_message(conversation_id, message_id)
+        if message.role != "user":
+            raise AppError(
+                code="INVALID_EDIT_TARGET",
+                message="Only user messages can be edited",
+                status_code=400,
+            )
+        clean = payload.content.strip()
+        if not clean:
+            raise AppError(
+                code="EMPTY_MESSAGE",
+                message="Message content cannot be blank",
+                status_code=400,
+            )
+        message.content = clean
+        conversation.updated_at = datetime.now(UTC)
+        self.db.commit()
+        self.db.refresh(message)
+        return message
+
+    def delete_message(self, conversation_id: str, message_id: str) -> None:
+        conversation, message = self._get_message(conversation_id, message_id)
+        self.db.delete(message)
+        conversation.updated_at = datetime.now(UTC)
+        self.db.commit()

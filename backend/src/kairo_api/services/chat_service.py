@@ -105,6 +105,35 @@ class ChatService:
         stored_messages = list(
             self.message_repository.list_messages(conversation_id=conversation.id)
         )
+        if payload.user_message_id:
+            target_idx = next(
+                (
+                    idx
+                    for idx, msg in enumerate(stored_messages)
+                    if msg.id == payload.user_message_id
+                ),
+                -1,
+            )
+            if target_idx == -1:
+                raise AppError(
+                    code="MESSAGE_NOT_FOUND",
+                    message="Target user message not found",
+                    status_code=404,
+                )
+            if stored_messages[target_idx].role != "user":
+                raise AppError(
+                    code="INVALID_REGENERATE_TARGET",
+                    message="Can only regenerate from a user message",
+                    status_code=400,
+                )
+            target_user = stored_messages[target_idx]
+            history = [
+                {"role": message.role, "content": message.content}
+                for message in stored_messages[: target_idx + 1]
+            ]
+            trailing = list(stored_messages[target_idx + 1 :])
+            return conversation, history, target_user.content, model, trailing
+
         last_user_idx = -1
         for idx in range(len(stored_messages) - 1, -1, -1):
             if stored_messages[idx].role == "user":

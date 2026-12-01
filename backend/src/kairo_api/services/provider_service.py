@@ -11,12 +11,17 @@ from sqlalchemy.orm import Session
 from kairo_api.config import get_settings
 from kairo_api.errors import AppError
 from kairo_api.models import ProviderCredential, User
-from kairo_api.schemas import GoogleModelResponse, ProviderSettingsUpdate
+from kairo_api.schemas import (
+    GeminiVoiceResponse,
+    GoogleModelResponse,
+    ProviderSettingsUpdate,
+)
 from kairo_api.security import decrypt_secret, encrypt_secret, mask_secret
 
 logger = logging.getLogger("kairo_api.providers")
 
 GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+GEMINI_VOICES_URL = "https://generativelanguage.googleapis.com/v1beta/voices"
 
 
 class ProviderCircuitBreaker:
@@ -135,6 +140,60 @@ def fetch_gemini_model_catalog(api_key: str) -> list[dict]:
         message="Unable to fetch live Gemini model catalog",
         status_code=502,
     ) from last_exc
+
+
+def fetch_gemini_voice_catalog(
+    api_key: str,
+    *,
+    language_code: str = "",
+    search: str = "",
+    page_size: int = 100,
+) -> list[dict]:
+    """Fetch live Gemini TTS voices from /v1beta/voices with optional filters."""
+    settings = get_settings()
+    timeout = settings.gemini_request_timeout_seconds
+    params: list[tuple[str, str]] = [("pageSize", str(max(1, min(page_size, 300))))]
+    if language_code.strip():
+        params.append(("language_code", language_code.strip()))
+    if search.strip():
+        params.append(("search", search.strip()))
+
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            response = client.get(
+                GEMINI_VOICES_URL,
+                params=params,
+                headers={
+                    "x-goog-api-key": api_key,
+                    "Accept": "application/json",
+                },
+            )
+    except httpx.TimeoutException as exc:
+        raise AppError(
+            code="GEMINI_TIMEOUT",
+            message="Timed out while fetching Gemini TTS voices",
+            status_code=504,
+        ) from exc
+    except httpx.RequestError as exc:
+        raise AppError(
+            code="GEMINI_UNREACHABLE",
+            message="Unable to reach Google Gemini voices API",
+            status_code=502,
+        ) from exc
+
+    if response.status_code in (400, 401, 403):
+        raise AppError(
+            code="INVALID_PROVIDER_KEY",
+            message="Google rejected the provided Gemini API key",
+            status_code=400,
+        )
+    if response.status_code >= 400:
+        raise AppError(
+            code="GEMINI_UPSTREAM_ERROR",
+            message="Unable to fetch live Gemini voices",
+            status_code=502,
+        )
+    return list(response.json().get("voices", []))
 
 
 class ProviderService:
@@ -348,3 +407,42 @@ class ProviderService:
             if "tts" in name.lower():
                 return name
         return self.resolve_model(requested_model)
+
+    def list_voices(
+        self,
+        *,
+        language_code: str = "",
+        search: str = "",
+        page_size: int = 100,
+    ) -> list[GeminiVoiceResponse]:
+        raw_key = self.api_key()
+        cb_key = f"gemini:{self.user.id}"
+        provider_circuit_breaker.ensure_closed(cb_key)
+        try:
+            voices = fetch_gemini_voice_catalog(
+                raw_key,
+                language_code=language_code,
+                search=search,
+                page_size=page_size,
+            )
+        except AppError as exc:
+            if exc.code in ("GEMINI_TIMEOUT", "GEMINI_UNREACHABLE", "GEMINI_UPSTREAM_ERROR"):
+                provider_circuit_breaker.record_failure(cb_key)
+            raise
+        provider_circuit_breaker.record_success(cb_key)
+
+        return [
+            GeminiVoiceResponse(
+                id=str(v.get("id", "")),
+                display_name=str(v.get("display_name") or v.get("id") or ""),
+                language_code=str(v.get("language_code", "")),
+                accent=str(v.get("accent", "")),
+                gender=str(v.get("gender", "")),
+                pitch=str(v.get("pitch", "")),
+                persona=str(v.get("persona", "")),
+                description=str(v.get("description", "")),
+                voice_type=str(v.get("type", "prebuilt")),
+            )
+            for v in voices
+            if v.get("id")
+        ]

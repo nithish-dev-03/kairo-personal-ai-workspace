@@ -305,4 +305,207 @@ describe('Chat Submission & SSE Streaming', () => {
     expect(updated?.messages[1]?.id).toBe('msg-3');
     expect(updated?.messages[1]?.content).toBe('Fresh regenerated answer');
   });
+
+  it('edits user/assistant messages, resends edited prompt, and deletes an individual message', async () => {
+    const user = userEvent.setup();
+    let serverMessages = [
+      {
+        id: 'msg-1',
+        role: 'user' as const,
+        content: 'Original question',
+        input_tokens: 0,
+        output_tokens: 0,
+        citations: [],
+        created_at: '2026-12-01T08:00:00Z',
+      },
+      {
+        id: 'msg-2',
+        role: 'assistant' as const,
+        content: 'Original answer',
+        input_tokens: 4,
+        output_tokens: 6,
+        citations: [],
+        created_at: '2026-12-01T08:00:05Z',
+      },
+    ];
+
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+
+      if (url.includes('/settings/providers/gemini') && method === 'GET' && !url.includes('/models')) {
+        return new Response(
+          JSON.stringify({
+            provider: 'gemini',
+            configured: true,
+            masked_api_key: 'AIza...7890',
+            selected_model: 'gemini-2.5-flash',
+            status: 'connected',
+            last_validated_at: '2026-12-01T08:00:00Z',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (url.includes('/settings/providers/gemini/models')) {
+        return new Response(
+          JSON.stringify({
+            models: [
+              {
+                name: 'gemini-2.5-flash',
+                display_name: 'Gemini 2.5 Flash',
+                description: 'Fast',
+                input_token_limit: 1048576,
+                output_token_limit: 8192,
+                supported_generation_methods: ['generateContent'],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (url.includes('/conversations?') && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: 'conv-1',
+                title: 'Editable chat',
+                preview: 'Original answer',
+                model: 'gemini-2.5-flash',
+                pinned: false,
+                updated_at: '2026-12-01T08:00:05Z',
+                messages: [],
+              },
+            ],
+            total: 1,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (url.endsWith('/conversations/conv-1') && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            id: 'conv-1',
+            title: 'Editable chat',
+            preview: serverMessages[serverMessages.length - 1]?.content ?? '',
+            model: 'gemini-2.5-flash',
+            pinned: false,
+            updated_at: '2026-12-01T08:01:00Z',
+            messages: serverMessages,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (url.includes('/conversations/conv-1/messages/') && method === 'PATCH') {
+        const msgId = url.split('/').pop()!;
+        const body = JSON.parse(String(init?.body)) as { content: string };
+        serverMessages = serverMessages.map((m) =>
+          m.id === msgId ? { ...m, content: body.content } : m,
+        );
+        const updated = serverMessages.find((m) => m.id === msgId)!;
+        return new Response(JSON.stringify(updated), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+
+      if (url.endsWith('/chat/regenerate/stream') && method === 'POST') {
+        const body = JSON.parse(String(init?.body)) as { user_message_id?: string };
+        expect(body.user_message_id).toBe('msg-1');
+        serverMessages = [
+          serverMessages[0]!,
+          {
+            id: 'msg-3',
+            role: 'assistant',
+            content: 'Regenerated for edited prompt',
+            input_tokens: 5,
+            output_tokens: 7,
+            citations: [],
+            created_at: '2026-12-01T08:02:00Z',
+          },
+        ];
+        return new Response(
+          createSseStream([
+            'data: {"type":"delta","content":"Regenerated for edited prompt"}\n\n',
+            'data: {"type":"done","message_id":"msg-3","role":"assistant","content":"Regenerated for edited prompt","model":"gemini-2.5-flash","usage":{"input_tokens":5,"output_tokens":7},"citations":[]}\n\n',
+          ]),
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        );
+      }
+
+      if (url.includes('/conversations/conv-1/messages/') && method === 'DELETE') {
+        const msgId = url.split('/').pop()!;
+        serverMessages = serverMessages.filter((m) => m.id !== msgId);
+        return new Response(null, { status: 204 });
+      }
+
+      return new Response('{}', { status: 200 });
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <MemoryRouter>
+            <AssistantPage />
+          </MemoryRouter>
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Original question')).toBeInTheDocument();
+      expect(screen.getByText('Original answer')).toBeInTheDocument();
+    });
+
+    // Only the user message is editable (assistant message cannot be edited)
+    const editButtons = screen.getAllByRole('button', { name: 'Edit message' });
+    expect(editButtons).toHaveLength(1);
+    await user.click(editButtons[0]!);
+
+    const editor = screen.getByLabelText('Edit message text');
+    await user.clear(editor);
+    await user.type(editor, 'Edited question');
+    await user.click(screen.getByRole('button', { name: /Save & Resend/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Edited question')).toBeInTheDocument();
+      expect(screen.getByText('Regenerated for edited prompt')).toBeInTheDocument();
+    });
+
+    // Only one Edit button (on user message); save user edit in place without resend
+    const updatedEditButtons = screen.getAllByRole('button', { name: 'Edit message' });
+    expect(updatedEditButtons).toHaveLength(1);
+    await user.click(updatedEditButtons[0]!);
+
+    const userEditorAgain = screen.getByLabelText('Edit message text');
+    await user.clear(userEditorAgain);
+    await user.type(userEditorAgain, 'Edited question v2');
+    await user.click(screen.getByRole('button', { name: /^Save$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Edited question v2')).toBeInTheDocument();
+    });
+
+    // Delete individual assistant message while leaving user message intact
+    const deleteButtons = screen.getAllByRole('button', { name: 'Delete message' });
+    await user.click(deleteButtons[1]!);
+
+    await waitFor(() => {
+      expect(screen.queryByText('Regenerated for edited prompt')).not.toBeInTheDocument();
+      expect(screen.getByText('Edited question v2')).toBeInTheDocument();
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/conversations/conv-1/messages/msg-3'),
+      expect.objectContaining({ method: 'DELETE' }),
+    );
+  });
 });

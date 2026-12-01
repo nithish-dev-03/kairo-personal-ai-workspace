@@ -44,6 +44,8 @@ export function AssistantPage() {
   const regenerateLastResponse = useAssistantStore((s) => s.regenerateLastResponse);
   const setConversationModel = useAssistantStore((s) => s.setConversationModel);
   const setMessageFeedback = useAssistantStore((s) => s.setMessageFeedback);
+  const editMessage = useAssistantStore((s) => s.editMessage);
+  const deleteMessage = useAssistantStore((s) => s.deleteMessage);
   const createConversation = useAssistantStore((s) => s.createConversation);
   const isLoading = useAssistantStore((s) => s.isLoading);
   const error = useAssistantStore((s) => s.error);
@@ -121,8 +123,11 @@ export function AssistantPage() {
     ttsAbortRef.current = controller;
     setTtsLoadingId(messageId);
     try {
+      const state = useWorkspaceStore.getState();
+      const activeTtsModel = state.getSectionModel('tts') || ttsModel;
       const blob = await synthesizeVoiceSpeech(content, {
-        model: ttsModel,
+        model: activeTtsModel,
+        voice: state.ttsVoice,
         signal: controller.signal,
       });
       const objectUrl = URL.createObjectURL(blob);
@@ -333,6 +338,20 @@ export function AssistantPage() {
             onFeedback={(msgId, fb) =>
               activeConv && setMessageFeedback(activeConv.id, msgId, fb)
             }
+            onEditMessage={async (msgId, content, options) => {
+              if (!activeConv) return;
+              if (speakingMessageId === msgId || ttsLoadingId === msgId || options?.regenerate) {
+                stopTtsPlayback();
+              }
+              await editMessage(activeConv.id, msgId, content, options);
+            }}
+            onDeleteMessage={async (msgId) => {
+              if (!activeConv) return;
+              if (speakingMessageId === msgId || ttsLoadingId === msgId) {
+                stopTtsPlayback();
+              }
+              await deleteMessage(activeConv.id, msgId);
+            }}
             onFork={(hint) => {
               createConversation(hint);
               toast.success('Forked into a new local thread');

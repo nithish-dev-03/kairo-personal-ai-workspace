@@ -271,4 +271,54 @@ describe('Provider Settings, Live Models, Error & Model Selection', () => {
       tts: 'gemini-3.8-flash-tts',
     });
   });
+
+  it('loads dynamic Gemini TTS voices and persists selected voice in localStorage', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          voices: [
+            {
+              id: 'kore',
+              display_name: 'Kore',
+              language_code: 'en-US',
+              accent: 'American',
+              gender: 'Female',
+              pitch: 'Medium',
+              persona: 'Warm',
+              description: 'Balanced studio voice',
+              voice_type: 'prebuilt',
+            },
+            {
+              id: 'aoede',
+              display_name: 'Aoede',
+              language_code: 'en-US',
+              accent: 'American',
+              gender: 'Female',
+              pitch: 'High',
+              persona: 'Breezy',
+              description: 'Crisp expressive voice',
+              voice_type: 'prebuilt',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await useWorkspaceStore.getState().loadAvailableVoices({ languageCode: 'en-US' });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/voice/voices?language_code=en-US'),
+      expect.any(Object),
+    );
+    expect(useWorkspaceStore.getState().availableVoices.map((v) => v.id)).toEqual([
+      'kore',
+      'aoede',
+    ]);
+
+    useWorkspaceStore.getState().setTtsVoice('aoede');
+    expect(useWorkspaceStore.getState().ttsVoice).toBe('aoede');
+    expect(window.localStorage.getItem('kairo.tts_voice')).toBe('aoede');
+  });
 });

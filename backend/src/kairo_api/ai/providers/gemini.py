@@ -49,6 +49,18 @@ def unpack_content(content: object) -> str:
     return str(content)
 
 
+def _markdown_to_speech_text(text: str) -> str:
+    """Convert Markdown formatting into clean spoken prose for TTS synthesis."""
+    cleaned = re.sub(r"```[\s\S]*?```", " code snippet omitted. ", text)
+    cleaned = re.sub(r"!\[([^\]]*)\]\([^)]+\)", r"\1", cleaned)
+    cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)
+    cleaned = re.sub(r"^\s{0,3}#{1,6}\s+", "", cleaned, flags=re.MULTILINE)
+    cleaned = re.sub(r"^\s*[-*•+]\s+", "", cleaned, flags=re.MULTILINE)
+    cleaned = re.sub(r"[*_`~>|]", "", cleaned)
+    cleaned = re.sub(r"\n{2,}", "\n", cleaned)
+    return cleaned.strip()
+
+
 def _ensure_wav_bytes(audio_bytes: bytes, mime_type: str) -> bytes:
     """Wrap raw PCM L16 audio bytes in a standard RIFF WAV header when needed."""
     if audio_bytes[:4] == b"RIFF":
@@ -209,7 +221,7 @@ class GeminiChatProvider:
         model: str,
         voice: str = "Kore",
     ) -> tuple[bytes, str]:
-        cleaned = text.strip()
+        cleaned = _markdown_to_speech_text(text) or text.strip()
         if not cleaned:
             raise AppError(
                 code="EMPTY_TTS_TEXT",
@@ -217,7 +229,7 @@ class GeminiChatProvider:
                 status_code=400,
             )
         settings = get_settings()
-        timeout_ms = int(settings.gemini_request_timeout_seconds * 1000)
+        timeout_ms = max(90, int(settings.gemini_request_timeout_seconds)) * 1000
         client = genai.Client(
             api_key=self.api_key,
             http_options=types.HttpOptions(api_version="v1beta", timeout=timeout_ms),
@@ -228,7 +240,7 @@ class GeminiChatProvider:
                 input=[
                     {
                         "type": "user_input",
-                        "content": [{"type": "text", "text": cleaned[:8000]}],
+                        "content": [{"type": "text", "text": cleaned[:4000]}],
                     }
                 ],
                 response_format={"type": "audio"},

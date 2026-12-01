@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -10,11 +10,14 @@ import {
   KeyRound,
   Loader2,
   Palette,
+  RefreshCw,
   Settings,
   Shield,
   Sliders,
+  Square,
   Trash2,
   User,
+  Volume2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ConfirmationDialog } from '@/components/common/confirmation-dialog';
@@ -36,6 +39,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
+import { synthesizeVoiceSpeech } from '@/services/voiceApi';
 import { useWorkspaceStore, type ModelSection } from '@/store/useWorkspaceStore';
 import type { AIModelId } from '@/types';
 
@@ -78,7 +82,90 @@ export function SettingsPage() {
   const updatePreferences = useWorkspaceStore((s) => s.updatePreferences);
   const getSectionModel = useWorkspaceStore((s) => s.getSectionModel);
   const setSectionModel = useWorkspaceStore((s) => s.setSectionModel);
+  const availableVoices = useWorkspaceStore((s) => s.availableVoices);
+  const voicesLoading = useWorkspaceStore((s) => s.voicesLoading);
+  const voicesLoaded = useWorkspaceStore((s) => s.voicesLoaded);
+  const ttsVoice = useWorkspaceStore((s) => s.ttsVoice);
+  const setTtsVoice = useWorkspaceStore((s) => s.setTtsVoice);
+  const loadAvailableVoices = useWorkspaceStore((s) => s.loadAvailableVoices);
   useWorkspaceStore((s) => s.sectionModels);
+
+  // Dynamic TTS Voice filters & preview
+  const [voiceLanguageFilter, setVoiceLanguageFilter] = useState('en-US');
+  const [voiceSearchQuery, setVoiceSearchQuery] = useState('');
+  const [voicePreviewLoading, setVoicePreviewLoading] = useState(false);
+  const [voicePreviewPlaying, setVoicePreviewPlaying] = useState(false);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (
+      activeSection === 'ai-preferences' &&
+      !voicesLoaded &&
+      !voicesLoading &&
+      (provider.status === 'connected' || availableModels.length > 0)
+    ) {
+      void loadAvailableVoices({ languageCode: voiceLanguageFilter });
+    }
+  }, [
+    activeSection,
+    availableModels.length,
+    loadAvailableVoices,
+    provider.status,
+    voiceLanguageFilter,
+    voicesLoaded,
+    voicesLoading,
+  ]);
+
+  function stopVoicePreview() {
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current = null;
+    }
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    setVoicePreviewPlaying(false);
+    setVoicePreviewLoading(false);
+  }
+
+  useEffect(() => {
+    return () => stopVoicePreview();
+  }, []);
+
+  async function handlePreviewVoice() {
+    if (voicePreviewPlaying) {
+      stopVoicePreview();
+      return;
+    }
+    stopVoicePreview();
+    setVoicePreviewLoading(true);
+    try {
+      const ttsModel = useWorkspaceStore.getState().getSectionModel('tts');
+      const activeVoiceObj = availableVoices.find((v) => v.id === ttsVoice);
+      const sampleName = activeVoiceObj?.displayName || ttsVoice || 'Kore';
+      const blob = await synthesizeVoiceSpeech(
+        `Hello! I am ${sampleName}, your Kairo text-to-speech voice.`,
+        { model: ttsModel, voice: ttsVoice },
+      );
+      const url = URL.createObjectURL(blob);
+      previewUrlRef.current = url;
+      const audio = new Audio(url);
+      previewAudioRef.current = audio;
+      audio.onended = () => stopVoicePreview();
+      audio.onerror = () => {
+        stopVoicePreview();
+        toast.error('Unable to play voice preview.');
+      };
+      setVoicePreviewLoading(false);
+      setVoicePreviewPlaying(true);
+      await audio.play();
+    } catch (err) {
+      stopVoicePreview();
+      toast.error(err instanceof Error ? err.message : 'Unable to preview voice');
+    }
+  }
 
   // Profile local draft
   const [nameDraft, setNameDraft] = useState(user.name);
@@ -415,8 +502,24 @@ export function SettingsPage() {
                       const ttsModels = availableModels.filter((m) =>
                         m.id.toLowerCase().includes('tts'),
                       );
+                      const chatModels = availableModels.filter((m) => {
+                        const lower = m.id.toLowerCase();
+                        return (
+                          !lower.includes('tts') &&
+                          !lower.includes('-image') &&
+                          !lower.includes('image-') &&
+                          !lower.includes('lyria') &&
+                          !lower.includes('omni')
+                        );
+                      });
                       const options =
-                        sec.id === 'tts' && ttsModels.length > 0 ? ttsModels : availableModels;
+                        sec.id === 'tts'
+                          ? ttsModels.length > 0
+                            ? ttsModels
+                            : availableModels
+                          : chatModels.length > 0
+                            ? chatModels
+                            : availableModels;
                       return (
                         <div key={sec.id} className="space-y-1">
                           <Label htmlFor={`sec-model-${sec.id}`}>{sec.label}</Label>
@@ -439,6 +542,169 @@ export function SettingsPage() {
                       );
                     })}
                   </div>
+                </div>
+              )}
+
+              {/* Dynamic TTS Voice Selection */}
+              {availableModels.length > 0 && (
+                <div className="space-y-3 border-t border-border-subtle pt-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-medium text-foreground">
+                        Text-to-Speech Voice (Live Gemini Library)
+                      </h3>
+                      <p className="text-xs text-secondary-foreground">
+                        Dynamically loaded from your Gemini voice library for Speaker playback.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={voicesLoading}
+                      onClick={() =>
+                        void loadAvailableVoices({
+                          languageCode: voiceLanguageFilter,
+                          search: voiceSearchQuery,
+                          force: true,
+                        })
+                      }
+                    >
+                      <RefreshCw className={cn('h-3.5 w-3.5', voicesLoading && 'animate-spin')} />
+                      <span>{voicesLoading ? 'Loading...' : 'Refresh Voices'}</span>
+                    </Button>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+                    <div className="sm:col-span-4">
+                      <select
+                        aria-label="TTS voice language filter"
+                        value={voiceLanguageFilter}
+                        onChange={(e) => {
+                          const nextLang = e.target.value;
+                          setVoiceLanguageFilter(nextLang);
+                          void loadAvailableVoices({
+                            languageCode: nextLang,
+                            search: voiceSearchQuery,
+                            force: true,
+                          });
+                        }}
+                        className="h-9 w-full rounded-lg border border-border bg-surface px-3 text-xs text-foreground focus:border-primary focus:outline-none"
+                      >
+                        <option value="">All Languages</option>
+                        <option value="en-US">English (US)</option>
+                        <option value="en-GB">English (UK)</option>
+                        <option value="en-IN">English (India)</option>
+                        <option value="es-ES">Spanish (ES)</option>
+                        <option value="fr-FR">French (FR)</option>
+                        <option value="de-DE">German (DE)</option>
+                        <option value="ja-JP">Japanese (JP)</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-5">
+                      <Input
+                        aria-label="Filter TTS voices"
+                        value={voiceSearchQuery}
+                        onChange={(e) => setVoiceSearchQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            void loadAvailableVoices({
+                              languageCode: voiceLanguageFilter,
+                              search: voiceSearchQuery,
+                              force: true,
+                            });
+                          }
+                        }}
+                        placeholder="Filter voice name or style (e.g. warm, Kore)..."
+                        className="h-9 text-xs"
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        className="h-9 w-full"
+                        onClick={() =>
+                          void loadAvailableVoices({
+                            languageCode: voiceLanguageFilter,
+                            search: voiceSearchQuery,
+                            force: true,
+                          })
+                        }
+                        disabled={voicesLoading}
+                      >
+                        Search Voices
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <select
+                      id="tts-voice-select"
+                      aria-label="TTS voice"
+                      value={ttsVoice}
+                      onChange={(e) => {
+                        setTtsVoice(e.target.value);
+                        toast.success(`Selected TTS voice "${e.target.value}"`);
+                      }}
+                      className="h-9 flex-1 rounded-lg border border-border bg-surface px-3 text-xs text-foreground focus:border-primary focus:outline-none"
+                    >
+                      {availableVoices.length === 0 && (
+                        <option value={ttsVoice || 'kore'}>
+                          {voicesLoading ? 'Loading live Gemini voices...' : `${ttsVoice || 'kore'} (default)`}
+                        </option>
+                      )}
+                      {availableVoices.length > 0 &&
+                        !availableVoices.some((v) => v.id === ttsVoice) && (
+                          <option value={ttsVoice}>{ttsVoice}</option>
+                        )}
+                      {availableVoices.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.displayName}
+                          {v.gender ? ` · ${v.gender}` : ''}
+                          {v.accent || v.languageCode ? ` · ${v.accent || v.languageCode}` : ''}
+                          {v.persona ? ` (${v.persona})` : ''}
+                        </option>
+                      ))}
+                    </select>
+
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={voicePreviewLoading}
+                      onClick={() => void handlePreviewVoice()}
+                      className="h-9 shrink-0"
+                    >
+                      {voicePreviewLoading ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-info" />
+                      ) : voicePreviewPlaying ? (
+                        <Square className="h-3.5 w-3.5 fill-current text-info" />
+                      ) : (
+                        <Volume2 className="h-3.5 w-3.5 text-info" />
+                      )}
+                      <span>
+                        {voicePreviewLoading
+                          ? 'Generating...'
+                          : voicePreviewPlaying
+                            ? 'Stop Preview'
+                            : 'Preview Voice'}
+                      </span>
+                    </Button>
+                  </div>
+
+                  {(() => {
+                    const currentVoice = availableVoices.find((v) => v.id === ttsVoice);
+                    if (!currentVoice) return null;
+                    return (
+                      <p className="rounded-lg border border-border-subtle bg-surface-lowest px-3 py-2 text-[11px] text-secondary-foreground">
+                        <span className="font-medium text-foreground">{currentVoice.displayName}</span>
+                        {currentVoice.pitch ? ` · ${currentVoice.pitch} pitch` : ''}
+                        {currentVoice.description ? ` — ${currentVoice.description}` : ''}
+                      </p>
+                    );
+                  })()}
                 </div>
               )}
 

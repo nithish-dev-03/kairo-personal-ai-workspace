@@ -1,15 +1,22 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from kairo_api.ai.providers.gemini import GeminiChatProvider
 from kairo_api.auth import CurrentUser
+from kairo_api.config import get_settings
 from kairo_api.db import get_db
 from kairo_api.errors import AppError
 from kairo_api.middleware import rate_limiter
 from kairo_api.routes.chat import _build_chat_dependencies
-from kairo_api.schemas import VoiceTranscribeResponse, VoiceTtsRequest
+from kairo_api.schemas import (
+    GeminiVoiceResponse,
+    GeminiVoicesResponse,
+    VoiceTranscribeResponse,
+    VoiceTtsRequest,
+)
+from kairo_api.services import ProviderService
 
 voice_router = APIRouter(
     prefix="/api/v1/voice",
@@ -86,6 +93,91 @@ async def transcribe_voice_audio(
         language=language.strip() or "en-US",
     )
     return VoiceTranscribeResponse(text=transcript, model=resolved_model)
+
+
+@voice_router.get("/voices", response_model=GeminiVoicesResponse)
+def list_tts_voices(
+    user: CurrentUser,
+    db: DbSession,
+    language_code: str = Query(default="", max_length=32),
+    search: str = Query(default="", max_length=100),
+    page_size: int = Query(default=100, ge=1, le=300),
+) -> GeminiVoicesResponse:
+    provider_service = ProviderService(db, user)
+    cred = provider_service.get_credential()
+    settings = get_settings()
+
+    if cred and cred.encrypted_api_key:
+        voices = provider_service.list_voices(
+            language_code=language_code,
+            search=search,
+            page_size=page_size,
+        )
+        return GeminiVoicesResponse(voices=voices)
+
+    if settings.environment != "production" and settings.ai_provider == "fake":
+        sample_voices = [
+            GeminiVoiceResponse(
+                id="kore",
+                display_name="Kore",
+                language_code="en-US",
+                accent="General American",
+                gender="female",
+                pitch="medium",
+                persona="High-Trust Advisor",
+                description="Firm, clear, balanced assistant voice.",
+            ),
+            GeminiVoiceResponse(
+                id="aoede",
+                display_name="Aoede",
+                language_code="en-US",
+                accent="General American",
+                gender="female",
+                pitch="medium",
+                persona="Video Voiceover & Host",
+                description="Breezy, light, and relaxed conversational voice.",
+            ),
+            GeminiVoiceResponse(
+                id="achird",
+                display_name="Achird",
+                language_code="en-US",
+                accent="General American",
+                gender="male",
+                pitch="low",
+                persona="Companion & Peer",
+                description="Friendly, approachable, and warm voice.",
+            ),
+            GeminiVoiceResponse(
+                id="puck",
+                display_name="Puck",
+                language_code="en-US",
+                accent="General American",
+                gender="male",
+                pitch="medium",
+                persona="Upbeat Host",
+                description="Upbeat and energetic voice.",
+            ),
+        ]
+        q = search.strip().lower()
+        lang = language_code.strip().lower()
+        filtered = [
+            v
+            for v in sample_voices
+            if (not lang or v.language_code.lower() == lang)
+            and (
+                not q
+                or q in v.display_name.lower()
+                or q in v.description.lower()
+                or q in v.persona.lower()
+            )
+        ]
+        return GeminiVoicesResponse(voices=filtered[:page_size])
+
+    raise AppError(
+        code="PROVIDER_NOT_CONFIGURED",
+        message="Gemini provider is not configured. Add your API key in Settings.",
+        status_code=400,
+    )
 
 
 @voice_router.post("/tts")

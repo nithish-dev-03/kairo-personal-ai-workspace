@@ -54,6 +54,15 @@ class ConversationRepository:
         self.db.refresh(message)
         return message
 
+    def get_message(self, *, conversation_id: str, message_id: str) -> Message | None:
+        statement = select(Message).where(
+            Message.workspace_id == self.workspace_id,
+            Message.user_id == self.user_id,
+            Message.conversation_id == conversation_id,
+            Message.id == message_id,
+        )
+        return self.db.scalar(statement)
+
     def delete_messages(self, messages: Sequence[Message]) -> None:
         if not messages:
             return

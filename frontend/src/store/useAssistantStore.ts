@@ -2,11 +2,13 @@ import { create } from 'zustand';
 import {
   createConversation as createConversationApi,
   deleteConversation as deleteConversationApi,
+  deleteConversationMessage as deleteConversationMessageApi,
   fetchConversation,
   fetchConversations,
   streamChatMessage,
   streamRegenerateChatMessage,
   updateConversation as updateConversationApi,
+  updateConversationMessage as updateConversationMessageApi,
   type BackendConversation,
 } from '@/services/chatApi';
 import type { AIModelId, ChatMessage, CitationSource, Conversation } from '@/types';
@@ -36,6 +38,13 @@ interface AssistantState {
     msgId: string,
     feedback: 'up' | 'down' | null,
   ) => void;
+  editMessage: (
+    convId: string,
+    msgId: string,
+    content: string,
+    options?: { regenerate?: boolean },
+  ) => Promise<void>;
+  deleteMessage: (convId: string, msgId: string) => Promise<void>;
   sendMessage: (text: string, attachmentNames?: string[]) => Promise<void>;
   stopStreaming: () => void;
   regenerateLastResponse: () => Promise<void>;
@@ -264,6 +273,60 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
       ),
     })),
 
+  editMessage: async (convId, msgId, content, options) => {
+    const clean = content.trim();
+    if (!clean || get().isStreaming) return;
+
+    const conversation = get().conversations.find((item) => item.id === convId);
+    if (!conversation) return;
+    const targetIdx = conversation.messages.findIndex((msg) => msg.id === msgId);
+    if (targetIdx === -1 || conversation.messages[targetIdx]?.role !== 'user') return;
+
+    const updated = await updateConversationMessageApi(convId, msgId, clean);
+    set((state) => ({
+      error: null,
+      conversations: state.conversations.map((item) => {
+        if (item.id !== convId) return item;
+        const nextMessages = item.messages.map((msg) =>
+          msg.id === msgId ? { ...msg, content: updated.content } : msg,
+        );
+        return {
+          ...item,
+          preview: nextMessages.at(-1)?.content.slice(0, 90) ?? '',
+          messages: nextMessages,
+        };
+      }),
+    }));
+
+    const editedConversation = get().conversations.find((item) => item.id === convId);
+    const editedMsg = editedConversation?.messages[targetIdx];
+    if (options?.regenerate && editedConversation && editedMsg?.role === 'user') {
+      await streamRegenerateIntoStore(
+        set,
+        editedConversation,
+        targetIdx,
+        msgId,
+      );
+    }
+  },
+
+  deleteMessage: async (convId, msgId) => {
+    if (get().isStreaming) return;
+    await deleteConversationMessageApi(convId, msgId);
+    set((state) => ({
+      error: null,
+      conversations: state.conversations.map((conversation) => {
+        if (conversation.id !== convId) return conversation;
+        const remaining = conversation.messages.filter((msg) => msg.id !== msgId);
+        return {
+          ...conversation,
+          preview: remaining.at(-1)?.content.slice(0, 90) ?? '',
+          messages: remaining,
+        };
+      }),
+    }));
+  },
+
   stopStreaming: () => {
     get().streamAbortController?.abort();
     set({ isStreaming: false, streamAbortController: null });
@@ -396,78 +459,92 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
     })();
     if (lastUserIndex === -1) return;
 
-    const previousMessages = conversation.messages;
-    const baseMessages = conversation.messages.slice(0, lastUserIndex + 1);
-    const streamingAssistantId = `streaming-regenerate-${Date.now()}`;
-    const streamingAssistantMessage: ChatMessage = {
-      id: streamingAssistantId,
-      role: 'assistant',
-      content: '',
-      timestamp: formatTimestamp(new Date().toISOString()),
-      model: conversation.model,
-      feedback: null,
-    };
-    const controller = new AbortController();
+    await streamRegenerateIntoStore(set, conversation, lastUserIndex);
+  },
+}));
+
+async function streamRegenerateIntoStore(
+  set: (
+    partial:
+      | Partial<AssistantState>
+      | ((state: AssistantState) => Partial<AssistantState>),
+  ) => void,
+  conversation: Conversation,
+  userMessageIndex: number,
+  userMessageId?: string,
+): Promise<void> {
+  const previousMessages = conversation.messages;
+  const baseMessages = conversation.messages.slice(0, userMessageIndex + 1);
+  const streamingAssistantId = `streaming-regenerate-${Date.now()}`;
+  const streamingAssistantMessage: ChatMessage = {
+    id: streamingAssistantId,
+    role: 'assistant',
+    content: '',
+    timestamp: formatTimestamp(new Date().toISOString()),
+    model: conversation.model,
+    feedback: null,
+  };
+  const controller = new AbortController();
+
+  set((state) => ({
+    isStreaming: true,
+    error: null,
+    streamAbortController: controller,
+    conversations: state.conversations.map((item) =>
+      item.id === conversation.id
+        ? {
+            ...item,
+            messages: [...baseMessages, streamingAssistantMessage],
+          }
+        : item,
+    ),
+  }));
+
+  try {
+    await streamRegenerateChatMessage(
+      conversation.id,
+      conversation.model,
+      {
+        onDelta: (delta) => {
+          set((state) => ({
+            conversations: state.conversations.map((item) =>
+              item.id === conversation.id
+                ? {
+                    ...item,
+                    messages: item.messages.map((msg) =>
+                      msg.id === streamingAssistantId
+                        ? { ...msg, content: msg.content + delta }
+                        : msg,
+                    ),
+                  }
+                : item,
+            ),
+          }));
+        },
+      },
+      controller.signal,
+      userMessageId,
+    );
+
+    const updatedApiConversation = await fetchConversation(conversation.id);
+    const updatedConversation = mapConversation(updatedApiConversation);
 
     set((state) => ({
-      isStreaming: true,
-      error: null,
-      streamAbortController: controller,
+      conversations: replaceConversation(state.conversations, updatedConversation),
+      isStreaming: false,
+      streamAbortController: null,
+    }));
+  } catch (error) {
+    set((state) => ({
+      isStreaming: false,
+      streamAbortController: null,
+      error:
+        error instanceof Error ? error.message : 'Unable to regenerate response',
       conversations: state.conversations.map((item) =>
         item.id === conversation.id
-          ? {
-              ...item,
-              messages: [...baseMessages, streamingAssistantMessage],
-            }
+          ? { ...item, messages: previousMessages }
           : item,
       ),
     }));
-
-    try {
-      await streamRegenerateChatMessage(
-        conversation.id,
-        conversation.model,
-        {
-          onDelta: (delta) => {
-            set((state) => ({
-              conversations: state.conversations.map((item) =>
-                item.id === conversation.id
-                  ? {
-                      ...item,
-                      messages: item.messages.map((msg) =>
-                        msg.id === streamingAssistantId
-                          ? { ...msg, content: msg.content + delta }
-                          : msg,
-                      ),
-                    }
-                  : item,
-              ),
-            }));
-          },
-        },
-        controller.signal,
-      );
-
-      const updatedApiConversation = await fetchConversation(conversation.id);
-      const updatedConversation = mapConversation(updatedApiConversation);
-
-      set((state) => ({
-        conversations: replaceConversation(state.conversations, updatedConversation),
-        isStreaming: false,
-        streamAbortController: null,
-      }));
-    } catch (error) {
-      set((state) => ({
-        isStreaming: false,
-        streamAbortController: null,
-        error:
-          error instanceof Error ? error.message : 'Unable to regenerate response',
-        conversations: state.conversations.map((item) =>
-          item.id === conversation.id
-            ? { ...item, messages: previousMessages }
-            : item,
-        ),
-      }));
-    }
-  },
-}));
+  }
+}

@@ -11,6 +11,18 @@ export interface AIModelOption {
   description: string;
 }
 
+export interface GeminiVoiceOption {
+  id: string;
+  displayName: string;
+  languageCode: string;
+  accent: string;
+  gender: string;
+  pitch: string;
+  persona: string;
+  description: string;
+  voiceType: string;
+}
+
 export type ProviderConnectionStatus = 'connected' | 'disconnected' | 'error' | 'validating';
 
 export interface AIProviderConfig {

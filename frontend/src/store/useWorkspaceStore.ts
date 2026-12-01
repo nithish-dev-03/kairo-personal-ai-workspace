@@ -37,6 +37,7 @@ import {
   updateSelectedProviderModel,
   type GoogleModelResponse,
 } from '@/services/providerApi';
+import { fetchGeminiVoices } from '@/services/voiceApi';
 import {
   createTask,
   deleteTask,
@@ -51,6 +52,7 @@ import type {
   AIModelOption,
   AIProviderConfig,
   ChunkStrategy,
+  GeminiVoiceOption,
   KnowledgeCollection,
   KnowledgeDocument,
   MemoryRecord,
@@ -69,6 +71,48 @@ export type ModelSection =
   | 'knowledge';
 
 const SECTION_MODELS_STORAGE_KEY = 'kairo.section_models';
+const TTS_VOICE_STORAGE_KEY = 'kairo.tts_voice';
+
+function readStoredTtsVoice(): string {
+  try {
+    const val = window.localStorage.getItem(TTS_VOICE_STORAGE_KEY);
+    return val && val.trim() ? val.trim() : 'kore';
+  } catch {
+    return 'kore';
+  }
+}
+
+function writeStoredTtsVoice(voiceId: string): void {
+  try {
+    window.localStorage.setItem(TTS_VOICE_STORAGE_KEY, voiceId);
+  } catch {
+    // Ignore storage access errors.
+  }
+}
+
+function isTtsModelId(id: string): boolean {
+  return id.toLowerCase().includes('tts');
+}
+
+function isNonChatSpecialModel(id: string): boolean {
+  const lower = id.toLowerCase();
+  return (
+    lower.includes('tts') ||
+    lower.includes('-image') ||
+    lower.includes('image-') ||
+    lower.includes('lyria') ||
+    lower.includes('omni')
+  );
+}
+
+const PREFERRED_TTS_ORDER = [
+  'gemini-3.8-flash-tts',
+  'gemini-3.8-flash-lite-tts',
+  'gemini-2.5-flash-preview-tts',
+  'gemini-2.5-pro-preview-tts',
+  'gemini-3.1-flash-tts-preview',
+] as const;
+
 const ALL_MODEL_SECTIONS: readonly ModelSection[] = [
   'assistant',
   'voice',
@@ -308,9 +352,19 @@ interface WorkspaceState {
   // Provider & Live Models
   provider: AIProviderConfig;
   availableModels: AIModelOption[];
+  availableVoices: GeminiVoiceOption[];
+  voicesLoading: boolean;
+  voicesLoaded: boolean;
+  ttsVoice: string;
   sectionModels: Partial<Record<ModelSection, string>>;
   getSectionModel: (section: ModelSection) => string;
   setSectionModel: (section: ModelSection, model: string) => void;
+  setTtsVoice: (voiceId: string) => void;
+  loadAvailableVoices: (options?: {
+    languageCode?: string;
+    search?: string;
+    force?: boolean;
+  }) => Promise<void>;
   providerLoading: boolean;
   providerLoaded: boolean;
   providerError: string | null;
@@ -452,6 +506,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       user: DEFAULT_USER,
       provider: DEFAULT_PROVIDER,
       availableModels: [],
+      availableVoices: [],
+      voicesLoading: false,
+      voicesLoaded: false,
       providerLoading: false,
       providerLoaded: false,
       providerError: null,
@@ -490,6 +547,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   provider: DEFAULT_PROVIDER,
   availableModels: [],
+  availableVoices: [],
+  voicesLoading: false,
+  voicesLoaded: false,
+  ttsVoice: readStoredTtsVoice(),
   sectionModels: readStoredSectionModels(),
   providerLoading: false,
   providerLoaded: false,
@@ -507,11 +568,27 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       }
     }
     if (section === 'tts') {
-      const ttsCandidate = state.availableModels.find((m) =>
-        m.id.toLowerCase().includes('tts'),
-      );
+      for (const candidate of PREFERRED_TTS_ORDER) {
+        if (state.availableModels.some((m) => m.id === candidate)) {
+          return candidate;
+        }
+      }
+      const ttsCandidate = state.availableModels.find((m) => isTtsModelId(m.id));
       if (ttsCandidate) {
         return ttsCandidate.id;
+      }
+    } else {
+      if (
+        state.provider.selectedModel &&
+        !isNonChatSpecialModel(state.provider.selectedModel)
+      ) {
+        return state.provider.selectedModel;
+      }
+      const chatCandidate = state.availableModels.find(
+        (m) => !isNonChatSpecialModel(m.id),
+      );
+      if (chatCandidate) {
+        return chatCandidate.id;
       }
     }
     return state.provider.selectedModel || state.availableModels[0]?.id || '';
@@ -523,6 +600,27 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       writeStoredSectionModels(next);
       return { sectionModels: next };
     });
+  },
+
+  setTtsVoice: (voiceId) => {
+    writeStoredTtsVoice(voiceId);
+    set({ ttsVoice: voiceId });
+  },
+
+  loadAvailableVoices: async (options) => {
+    const state = get();
+    if (state.voicesLoading && !options?.force) return;
+    set({ voicesLoading: true });
+    try {
+      const voices = await fetchGeminiVoices({
+        languageCode: options?.languageCode,
+        search: options?.search,
+        pageSize: 120,
+      });
+      set({ availableVoices: voices, voicesLoading: false, voicesLoaded: true });
+    } catch {
+      set({ voicesLoading: false });
+    }
   },
 
   loadProviderSettings: async () => {
@@ -560,6 +658,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
             providerLoaded: true,
             providerError: null,
           });
+          if (!get().voicesLoaded) {
+            void get().loadAvailableVoices();
+          }
         } catch (err) {
           const msg =
             err instanceof Error ? err.message : 'Unable to fetch live Gemini models';

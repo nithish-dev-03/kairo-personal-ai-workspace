@@ -68,6 +68,7 @@ describe('Assistant Conversation Mic Transcribe & Speaker TTS', () => {
         transcribe: 'gemini-3.5-flash-lite',
         tts: 'gemini-3.8-flash-tts',
       },
+      ttsVoice: 'aoede',
     });
 
     useAssistantStore.setState({
@@ -177,8 +178,13 @@ describe('Assistant Conversation Mic Transcribe & Speaker TTS', () => {
         );
       }
       if (url.endsWith('/voice/tts')) {
-        const parsed = JSON.parse(String(init?.body)) as { text: string; model: string };
+        const parsed = JSON.parse(String(init?.body)) as {
+          text: string;
+          model: string;
+          voice?: string;
+        };
         expect(parsed.model).toBe('gemini-3.8-flash-tts');
+        expect(parsed.voice).toBe('aoede');
         expect(parsed.text).toBe('All RAG collections and workspace tasks are synced.');
         return new Response(new Uint8Array(64), {
           status: 200,

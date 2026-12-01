@@ -84,6 +84,32 @@ export async function deleteConversation(id: string): Promise<void> {
   });
 }
 
+export async function updateConversationMessage(
+  conversationId: string,
+  messageId: string,
+  content: string,
+): Promise<BackendMessage> {
+  return apiRequest<BackendMessage>(
+    `/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
+    {
+      method: 'PATCH',
+      body: { content },
+    },
+  );
+}
+
+export async function deleteConversationMessage(
+  conversationId: string,
+  messageId: string,
+): Promise<void> {
+  await apiRequest<void>(
+    `/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+}
+
 export async function sendChatMessage(
   conversationId: string,
   message: string,
@@ -212,12 +238,14 @@ export async function streamRegenerateChatMessage(
   model: string | undefined,
   callbacks: StreamCallbacks,
   signal?: AbortSignal,
+  userMessageId?: string,
 ): Promise<ChatResponse> {
   const response = await apiStreamRequest('/chat/regenerate/stream', {
     method: 'POST',
     body: {
       conversation_id: conversationId,
       model: model ?? '',
+      ...(userMessageId ? { user_message_id: userMessageId } : {}),
     },
     signal,
   });

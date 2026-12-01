@@ -25,6 +25,7 @@ from kairo_api.schemas import (
     KnowledgeChunkResponse,
     KnowledgeSearchResult,
     MessageResponse,
+    MessageUpdate,
     NotificationReadResponse,
     NotificationResponse,
     Page,
@@ -77,22 +78,23 @@ CollectionDependency = Annotated[CollectionService, Depends(get_collection_servi
 NotificationDependency = Annotated[NotificationService, Depends(get_notification_service)]
 
 
+def _message_response(msg: Message) -> MessageResponse:
+    return MessageResponse(
+        id=msg.id,
+        role=msg.role,  # type: ignore[arg-type]
+        content=msg.content,
+        input_tokens=msg.input_tokens,
+        output_tokens=msg.output_tokens,
+        citations=[ChatCitation(**c) for c in (msg.citations or [])],
+        created_at=msg.created_at,
+    )
+
+
 def _conversation_response(
     conversation: Conversation,
     messages: Sequence[Message] | None = None,
 ) -> ConversationResponse:
-    message_responses = [
-        MessageResponse(
-            id=msg.id,
-            role=msg.role,  # type: ignore[arg-type]
-            content=msg.content,
-            input_tokens=msg.input_tokens,
-            output_tokens=msg.output_tokens,
-            citations=[ChatCitation(**c) for c in (msg.citations or [])],
-            created_at=msg.created_at,
-        )
-        for msg in (messages or [])
-    ]
+    message_responses = [_message_response(msg) for msg in (messages or [])]
     preview = message_responses[-1].content[:100] if message_responses else ""
 
     return ConversationResponse(
@@ -192,6 +194,32 @@ def delete_conversation(
     service: ConversationDependency,
 ) -> Response:
     service.delete(conversation_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@core_router.patch(
+    "/conversations/{conversation_id}/messages/{message_id}",
+    response_model=MessageResponse,
+)
+def update_conversation_message(
+    conversation_id: str,
+    message_id: str,
+    payload: MessageUpdate,
+    service: ConversationDependency,
+) -> MessageResponse:
+    return _message_response(service.update_message(conversation_id, message_id, payload))
+
+
+@core_router.delete(
+    "/conversations/{conversation_id}/messages/{message_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_conversation_message(
+    conversation_id: str,
+    message_id: str,
+    service: ConversationDependency,
+) -> Response:
+    service.delete_message(conversation_id, message_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

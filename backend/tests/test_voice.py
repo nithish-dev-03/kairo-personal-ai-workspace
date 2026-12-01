@@ -67,3 +67,39 @@ def test_voice_tts_endpoint_returns_wav_audio(client: TestClient) -> None:
     assert tts_res.headers["content-type"].startswith("audio/wav")
     assert tts_res.headers["x-voice-model"] == "gemini-3.8-flash-tts"
     assert tts_res.content[:4] == b"RIFF"
+
+
+def test_list_tts_voices_supports_filtering(client: TestClient) -> None:
+    alice = register_and_login(client, email="alice-voices@example.com")
+
+    all_res = client.get(
+        "/api/v1/voice/voices",
+        headers=auth_headers(alice["access_token"]),
+    )
+    assert all_res.status_code == 200
+    voices = all_res.json()["voices"]
+    assert len(voices) >= 4
+    assert any(voice["id"] == "aoede" for voice in voices)
+
+    filtered_res = client.get(
+        "/api/v1/voice/voices?search=aoede",
+        headers=auth_headers(alice["access_token"]),
+    )
+    assert filtered_res.status_code == 200
+    assert [v["id"] for v in filtered_res.json()["voices"]] == ["aoede"]
+
+    empty_lang_res = client.get(
+        "/api/v1/voice/voices?language_code=es-ES",
+        headers=auth_headers(alice["access_token"]),
+    )
+    assert empty_lang_res.status_code == 200
+    assert empty_lang_res.json()["voices"] == []
+
+    tts_res = client.post(
+        "/api/v1/voice/tts",
+        headers=auth_headers(alice["access_token"]),
+        json={"text": "Testing Aoede voice.", "model": "gemini-3.8-flash-tts", "voice": "aoede"},
+    )
+    assert tts_res.status_code == 200
+    assert tts_res.content[:4] == b"RIFF"
+
