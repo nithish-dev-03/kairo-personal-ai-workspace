@@ -1,0 +1,33 @@
+from kairo_api.ai.chat.prompts import build_system_prompt
+from kairo_api.ai.retrieval.pgvector_retriever import RetrievedContext
+
+MAX_HISTORY_MESSAGES = 20
+MAX_CONTEXT_CHARS = 24_000
+
+
+def build_chat_messages(
+    *,
+    history: list[dict[str, str]],
+    retrieved: RetrievedContext,
+) -> list[dict[str, str]]:
+    """Assemble bounded conversation history with a grounded system prompt."""
+    system_prompt = build_system_prompt(retrieved)
+    bounded: list[dict[str, str]] = []
+    remaining_chars = max(2_000, MAX_CONTEXT_CHARS - len(system_prompt))
+
+    for message in reversed(history[-MAX_HISTORY_MESSAGES:]):
+        content = message.get("content", "")
+        if len(content) > remaining_chars and bounded:
+            break
+        bounded.append(
+            {
+                "role": message["role"],
+                "content": content[:remaining_chars],
+            }
+        )
+        remaining_chars -= len(content[:remaining_chars])
+        if remaining_chars <= 0:
+            break
+
+    bounded.reverse()
+    return [{"role": "system", "content": system_prompt}, *bounded]

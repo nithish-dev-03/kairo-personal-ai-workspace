@@ -1,0 +1,385 @@
+from datetime import date, datetime
+from typing import Any, Literal, Self
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+
+
+class APIModel(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class Page(APIModel):
+    items: list[Any]
+    total: int
+
+
+class ErrorDetail(APIModel):
+    code: str
+    message: str
+    request_id: str
+
+
+class ErrorEnvelope(APIModel):
+    error: ErrorDetail
+
+
+class HealthResponse(APIModel):
+    status: str
+    service: str
+    version: str
+    database: str | None = None
+
+
+# --- Auth & User ---
+
+
+class RegisterRequest(APIModel):
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+    name: str = Field(min_length=2, max_length=200)
+    workspace_name: str | None = Field(default=None, min_length=2, max_length=200)
+    workspace_slug: str | None = Field(default=None, min_length=2, max_length=100)
+
+
+class LoginRequest(APIModel):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=128)
+
+
+class RefreshRequest(APIModel):
+    refresh_token: str = Field(min_length=16, max_length=512)
+
+
+class LogoutRequest(APIModel):
+    refresh_token: str | None = Field(default=None, max_length=512)
+
+
+class ForgotPasswordRequest(APIModel):
+    email: EmailStr
+
+
+class ForgotPasswordResponse(APIModel):
+    message: str
+    reset_token: str | None = None
+
+
+class ResetPasswordRequest(APIModel):
+    token: str = Field(min_length=16, max_length=512)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class UserUpdate(APIModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    role: str | None = Field(default=None, min_length=1, max_length=100)
+    workspace_name: str | None = Field(default=None, min_length=1, max_length=200)
+    workspace_slug: str | None = Field(default=None, min_length=1, max_length=100)
+
+
+class UserResponse(APIModel):
+    id: str
+    workspace_id: str
+    email: str
+    name: str
+    role: str
+    workspace_name: str
+    workspace_slug: str
+    is_active: bool
+    is_verified: bool
+    created_at: datetime
+    last_login_at: datetime | None = None
+
+
+class AuthResponse(APIModel):
+    access_token: str
+    refresh_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_in: int
+    user: UserResponse
+
+
+# --- Tasks ---
+
+
+class TaskBase(APIModel):
+    title: str = Field(min_length=1, max_length=200)
+    description: str | None = None
+    status: Literal["today", "upcoming", "in_progress", "completed"] = "today"
+    priority: Literal["high", "medium", "low"] = "medium"
+    due_date: date | None = None
+    due_time_label: str | None = None
+    reminder: str | None = None
+    tags: list[str] = Field(default_factory=list)
+
+
+class TaskCreate(TaskBase):
+    pass
+
+
+class TaskUpdate(APIModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = None
+    status: Literal["today", "upcoming", "in_progress", "completed"] | None = None
+    priority: Literal["high", "medium", "low"] | None = None
+    due_date: date | None = None
+    due_time_label: str | None = None
+    reminder: str | None = None
+    tags: list[str] | None = None
+
+
+class TaskResponse(TaskBase):
+    id: str
+    created_at: datetime
+    updated_at: datetime
+
+
+# --- Memories ---
+
+
+class MemoryBase(APIModel):
+    category: Literal["semantic", "episodic", "procedural", "preferences", "working"]
+    content: str = Field(min_length=1)
+    source: str = "manual"
+    source_snippet: str | None = None
+    confidence: int = Field(default=50, ge=0, le=100)
+    importance: int = Field(default=50, ge=0, le=100)
+    decay_curve: Literal["persistent", "logarithmic", "exponential"] = "persistent"
+    related_entities: list[str] = Field(default_factory=list)
+
+
+class MemoryCreate(MemoryBase):
+    pass
+
+
+class MemoryUpdate(APIModel):
+    category: Literal["semantic", "episodic", "procedural", "preferences", "working"] | None = None
+    content: str | None = Field(default=None, min_length=1)
+    source: str | None = None
+    source_snippet: str | None = None
+    confidence: int | None = Field(default=None, ge=0, le=100)
+    importance: int | None = Field(default=None, ge=0, le=100)
+    decay_curve: Literal["persistent", "logarithmic", "exponential"] | None = None
+    related_entities: list[str] | None = None
+
+
+class MemoryResponse(MemoryBase):
+    id: str
+    embedding_model: str | None = None
+    has_embedding: bool = False
+    created_at: datetime
+    updated_at: datetime
+
+
+class MemorySearchResult(APIModel):
+    memory: MemoryResponse
+    score: float
+
+
+# --- Conversations & Chat ---
+
+
+class ConversationCreate(APIModel):
+    title: str = Field(default="New conversation", min_length=1, max_length=200)
+    model: str = ""
+
+
+class ConversationUpdate(APIModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    pinned: bool | None = None
+    model: str | None = None
+
+
+class ChatCitation(APIModel):
+    id: str
+    label: str
+    source_type: Literal["document", "memory"]
+    location: str | None = None
+    confidence: float | None = None
+
+
+class MessageResponse(APIModel):
+    id: str
+    role: Literal["user", "assistant"]
+    content: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+    citations: list[ChatCitation] = Field(default_factory=list)
+    created_at: datetime
+
+
+class ConversationResponse(APIModel):
+    id: str
+    title: str
+    preview: str
+    model: str
+    pinned: bool
+    updated_at: datetime
+    messages: list[MessageResponse] = Field(default_factory=list)
+
+
+class ChatRequest(APIModel):
+    conversation_id: str
+    message: str = Field(min_length=1, max_length=20_000)
+    model: str = ""
+
+
+class RegenerateRequest(APIModel):
+    conversation_id: str
+    model: str = ""
+
+
+class TokenUsage(APIModel):
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+class ChatResponse(APIModel):
+    message_id: str
+    role: Literal["assistant"]
+    content: str
+    model: str
+    usage: TokenUsage
+    citations: list[ChatCitation] = Field(default_factory=list)
+
+
+class VoiceTranscribeResponse(APIModel):
+    text: str
+    model: str
+
+
+# --- Knowledge Base ---
+
+
+class CollectionCreate(APIModel):
+    name: str = Field(min_length=1, max_length=200)
+    description: str = ""
+
+
+class CollectionResponse(APIModel):
+    id: str
+    name: str
+    description: str
+    embedding_model: str | None
+    document_count: int
+    total_vectors: int
+    created_at: datetime
+    updated_at: datetime
+
+
+ChunkStrategy = Literal["sliding", "paragraph", "sentence"]
+DocumentStatus = Literal["indexed", "processing", "queued", "pending", "error"]
+
+
+class ChunkConfigMixin(APIModel):
+    chunk_size: int = Field(default=600, ge=150, le=4000)
+    chunk_overlap: int = Field(default=80, ge=0, le=1000)
+    chunk_strategy: ChunkStrategy = "sliding"
+
+    @model_validator(mode="after")
+    def validate_chunk_bounds(self) -> Self:
+        if self.chunk_overlap >= self.chunk_size:
+            raise ValueError("chunk_overlap must be smaller than chunk_size")
+        return self
+
+
+class DocumentCreate(ChunkConfigMixin):
+    collection_id: str
+    filename: str = Field(min_length=1, max_length=255)
+    file_type: Literal["pdf", "md", "csv", "txt", "docx"] = "txt"
+    content: str = Field(min_length=1, max_length=500_000)
+    auto_ingest: bool = True
+
+
+class DocumentIngestRequest(ChunkConfigMixin):
+    pass
+
+
+class KnowledgeChunkResponse(APIModel):
+    id: str
+    chunk_index: int
+    content: str
+    token_count: int
+    page_or_section: str
+
+
+class DocumentResponse(APIModel):
+    id: str
+    collection_id: str
+    filename: str
+    file_type: str
+    size_bytes: int
+    status: DocumentStatus
+    progress: int
+    error_message: str | None = None
+    preview_excerpt: str = ""
+    chunk_size: int = 600
+    chunk_overlap: int = 80
+    chunk_strategy: ChunkStrategy = "sliding"
+    char_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+    chunks: list[KnowledgeChunkResponse] = Field(default_factory=list)
+
+
+class KnowledgeSearchResult(APIModel):
+    chunk_id: str
+    document_id: str
+    filename: str
+    page_or_section: str
+    content: str
+    score: float
+
+
+# --- Notifications ---
+
+
+class NotificationResponse(APIModel):
+    id: str
+    title: str
+    description: str
+    category: Literal["agent", "memory", "task", "system"]
+    read: bool
+    action_route: str | None = None
+    created_at: datetime
+
+
+class NotificationReadResponse(APIModel):
+    id: str
+    read: bool
+
+
+# --- Providers ---
+
+
+class ProviderSettingsUpdate(APIModel):
+    api_key: str | None = Field(default=None, min_length=20, max_length=500)
+    selected_model: str | None = Field(default=None, max_length=120)
+
+
+class ProviderSettingsResponse(APIModel):
+    provider: str
+    configured: bool
+    masked_api_key: str | None
+    selected_model: str | None
+    status: Literal["connected", "disconnected", "error"]
+    last_validated_at: datetime | None
+    error_message: str | None = None
+
+
+class ProviderTestResponse(APIModel):
+    provider: str
+    status: Literal["connected", "error"]
+    message: str
+    last_validated_at: datetime | None
+
+
+class GoogleModelResponse(APIModel):
+    name: str
+    display_name: str
+    description: str
+    input_token_limit: int | None = None
+    output_token_limit: int | None = None
+    supported_generation_methods: list[str] = Field(default_factory=list)
+
+
+class GoogleModelsResponse(APIModel):
+    models: list[GoogleModelResponse]

@@ -1,0 +1,51 @@
+# Dependencies
+node_modules/
+frontend/node_modules/
+
+# Build & package outputs
+dist/
+frontend/dist/
+build/
+wheels/
+*.egg-info/
+*.tsbuildinfo
+frontend/tsconfig.tsbuildinfo
+
+# Python environments & caches
+.venv/
+backend/.venv/
+venv/
+backend/venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local SQLite / temporary databases
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Logs
+*.log
+npm-debug.log*
+
+# Environment files (keep .env.example templates tracked)
+.env
+.env.*
+!.env.example
+
+# Editor, OS & local tooling folders
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.agents/
+.aws/
+.codex/

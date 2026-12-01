@@ -1,0 +1,954 @@
+import { create } from 'zustand';
+import {
+  createCollection,
+  createDocument,
+  deleteCollection,
+  deleteDocument,
+  fetchCollections,
+  fetchDocuments,
+  ingestDocument as ingestDocumentApi,
+  searchKnowledge,
+  uploadDocumentFile as uploadDocumentFileApi,
+  type BackendCollection,
+  type BackendDocument,
+  type BackendKnowledgeSearchResult,
+} from '@/services/knowledgeApi';
+import {
+  createMemory,
+  deleteMemory,
+  fetchMemories,
+  searchMemories as searchMemoriesApi,
+  updateMemory,
+  type BackendMemory,
+} from '@/services/memoriesApi';
+import {
+  clearNotifications as clearNotificationsApi,
+  fetchNotifications,
+  markAllNotificationsRead as markAllNotificationsReadApi,
+  markNotificationRead as markNotificationReadApi,
+  type BackendNotification,
+} from '@/services/notificationsApi';
+import {
+  fetchGoogleModels,
+  fetchProviderSettings,
+  removeProviderApiKey,
+  saveProviderApiKey,
+  testProviderConnection,
+  updateSelectedProviderModel,
+  type GoogleModelResponse,
+} from '@/services/providerApi';
+import {
+  createTask,
+  deleteTask,
+  fetchTasks,
+  updateTask,
+  type BackendTask,
+} from '@/services/tasksApi';
+import { fetchCurrentUser, updateCurrentUser } from '@/services/userApi';
+import type { BackendUser } from '@/services/authApi';
+import { useAuthStore } from '@/store/useAuthStore';
+import type {
+  AIModelOption,
+  AIProviderConfig,
+  ChunkStrategy,
+  KnowledgeCollection,
+  KnowledgeDocument,
+  MemoryRecord,
+  NotificationItem,
+  TaskItem,
+  UserProfile,
+} from '@/types';
+
+export type ModelSection =
+  | 'assistant'
+  | 'voice'
+  | 'dashboard'
+  | 'workflows'
+  | 'knowledge';
+
+const SECTION_MODELS_STORAGE_KEY = 'kairo.section_models';
+
+function readStoredSectionModels(): Partial<Record<ModelSection, string>> {
+  try {
+    const raw = window.localStorage.getItem(SECTION_MODELS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const clean: Partial<Record<ModelSection, string>> = {};
+    for (const key of ['assistant', 'voice', 'dashboard', 'workflows', 'knowledge'] as const) {
+      if (typeof parsed[key] === 'string' && parsed[key].trim()) {
+        clean[key] = parsed[key];
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredSectionModels(models: Partial<Record<ModelSection, string>>): void {
+  try {
+    window.localStorage.setItem(SECTION_MODELS_STORAGE_KEY, JSON.stringify(models));
+  } catch {
+    // Ignore storage access errors in restricted environments.
+  }
+}
+
+export interface WorkspacePreferences {
+  autoExtractMemories: boolean;
+  citationChipsEnabled: boolean;
+  agentApprovalAlerts: boolean;
+  desktopAlerts: boolean;
+  dailyDigest: boolean;
+  compactDensity: boolean;
+  reducedAnimations: boolean;
+}
+
+const DEFAULT_USER: UserProfile = {
+  name: '',
+  email: '',
+  role: 'Owner',
+  workspaceName: '',
+  workspaceSlug: '',
+  avatarInitials: 'K',
+};
+
+const DEFAULT_PROVIDER: AIProviderConfig = {
+  id: 'gemini',
+  name: 'Google Gemini',
+  description: 'Encrypted user-scoped Gemini API access with live model discovery and RAG.',
+  status: 'disconnected',
+  maskedKey: null,
+  selectedModel: '',
+  lastValidatedAt: null,
+};
+
+const DEFAULT_PREFERENCES: WorkspacePreferences = {
+  autoExtractMemories: true,
+  citationChipsEnabled: true,
+  agentApprovalAlerts: true,
+  desktopAlerts: true,
+  dailyDigest: false,
+  compactDensity: false,
+  reducedAnimations: false,
+};
+
+function computeInitials(name: string): string {
+  const parts = name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2);
+  if (parts.length === 0) return 'K';
+  return parts.map((p) => p[0]?.toUpperCase() ?? '').join('') || 'K';
+}
+
+function mapUser(u: BackendUser): UserProfile {
+  return {
+    name: u.name,
+    email: u.email,
+    role: u.role,
+    workspaceName: u.workspace_name,
+    workspaceSlug: u.workspace_slug,
+    avatarInitials: computeInitials(u.name),
+  };
+}
+
+function mapModel(model: GoogleModelResponse): AIModelOption {
+  const contextK = model.input_token_limit
+    ? `${Math.round(model.input_token_limit / 1000)}k context`
+    : 'Unknown context';
+  const tier: AIModelOption['latencyTier'] = model.name.includes('pro')
+    ? 'Reasoning'
+    : model.name.includes('flash')
+      ? 'Fast'
+      : 'Balanced';
+  return {
+    id: model.name,
+    name: model.display_name || model.name,
+    contextWindow: contextK,
+    latencyTier: tier,
+    description: model.description || 'Live Gemini generateContent model',
+  };
+}
+
+function formatRelativeTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function mapTask(t: BackendTask): TaskItem {
+  return {
+    id: t.id,
+    title: t.title,
+    description: t.description ?? undefined,
+    status: t.status,
+    priority: t.priority,
+    dueDate: t.due_date ?? '',
+    dueTimeLabel: t.due_time_label ?? (t.due_date || 'No due date'),
+    reminder: t.reminder ?? undefined,
+    tags: t.tags ?? [],
+  };
+}
+
+function mapMemory(m: BackendMemory): MemoryRecord {
+  return {
+    id: m.id,
+    vectorId: `vec_${m.id.slice(0, 8)}`,
+    category: m.category,
+    content: m.content,
+    source: m.source,
+    sourceSnippet: m.source_snippet ?? m.content,
+    confidence: m.confidence,
+    importance: m.importance,
+    decayCurve: m.decay_curve,
+    dimensions: m.has_embedding ? 768 : 0,
+    embeddingPreview: m.embedding_model
+      ? `model: ${m.embedding_model} (pgvector 768d)`
+      : 'not embedded yet',
+    relatedEntities: m.related_entities ?? [],
+    updatedAt: formatRelativeTime(m.updated_at),
+  };
+}
+
+function mapCollection(c: BackendCollection): KnowledgeCollection {
+  return {
+    id: c.id,
+    name: c.name,
+    description: c.description,
+    embeddingModel: c.embedding_model ?? 'gemini-embedding',
+    documentCount: c.document_count,
+    totalVectors: c.total_vectors,
+    updatedAt: formatRelativeTime(c.updated_at),
+  };
+}
+
+function mapDocument(d: BackendDocument): KnowledgeDocument {
+  return {
+    id: d.id,
+    collectionId: d.collection_id,
+    filename: d.filename,
+    fileType: d.file_type,
+    sizeLabel: formatBytes(d.size_bytes),
+    status: d.status,
+    progress: d.progress,
+    vectorCount: d.chunks.length,
+    uploadedAt: formatRelativeTime(d.created_at),
+    previewExcerpt: d.preview_excerpt,
+    chunkSize: d.chunk_size ?? 600,
+    chunkOverlap: d.chunk_overlap ?? 80,
+    chunkStrategy: d.chunk_strategy ?? 'sliding',
+    charCount: d.char_count ?? d.preview_excerpt.length,
+    chunks: d.chunks.map((c) => ({
+      id: c.id,
+      index: c.chunk_index,
+      content: c.content,
+      tokenCount: c.token_count,
+      pageOrSection: c.page_or_section,
+    })),
+  };
+}
+
+function mapNotification(n: BackendNotification): NotificationItem {
+  return {
+    id: n.id,
+    title: n.title,
+    description: n.description,
+    category: n.category,
+    timestamp: formatRelativeTime(n.created_at),
+    read: n.read,
+    actionRoute: n.action_route ?? undefined,
+  };
+}
+
+interface WorkspaceState {
+  // Layout & UI
+  sidebarCollapsed: boolean;
+  mobileNavOpen: boolean;
+  commandPaletteOpen: boolean;
+  toggleSidebar: () => void;
+  setMobileNavOpen: (open: boolean) => void;
+  setCommandPaletteOpen: (open: boolean) => void;
+
+  // Global hydration
+  workspaceBootstrapped: boolean;
+  workspaceLoading: boolean;
+  workspaceError: string | null;
+  bootstrapWorkspace: () => Promise<void>;
+  resetWorkspace: () => void;
+
+  // User & Preferences
+  user: UserProfile;
+  updateUserProfile: (patch: Partial<UserProfile>) => Promise<void>;
+  preferences: WorkspacePreferences;
+  updatePreferences: (patch: Partial<WorkspacePreferences>) => void;
+
+  // Provider & Live Models
+  provider: AIProviderConfig;
+  availableModels: AIModelOption[];
+  sectionModels: Partial<Record<ModelSection, string>>;
+  getSectionModel: (section: ModelSection) => string;
+  setSectionModel: (section: ModelSection, model: string) => void;
+  providerLoading: boolean;
+  providerLoaded: boolean;
+  providerError: string | null;
+  loadProviderSettings: () => Promise<void>;
+  saveProviderKey: (rawKey: string) => Promise<void>;
+  removeProviderKey: () => Promise<void>;
+  setProviderModel: (model: string) => Promise<void>;
+  testProvider: () => Promise<boolean>;
+
+  // Tasks
+  tasks: TaskItem[];
+  tasksLoading: boolean;
+  tasksError: string | null;
+  loadTasks: () => Promise<void>;
+  addTask: (input: Omit<TaskItem, 'id'>) => Promise<TaskItem>;
+  updateTask: (id: string, patch: Partial<TaskItem>) => Promise<void>;
+  toggleTaskStatus: (id: string) => Promise<void>;
+  deleteTask: (id: string) => Promise<void>;
+
+  // Memories
+  memories: MemoryRecord[];
+  memoriesLoading: boolean;
+  memoriesError: string | null;
+  loadMemories: () => Promise<void>;
+  searchMemories: (query: string) => Promise<Array<{ memory: MemoryRecord; score: number }>>;
+  addMemory: (input: {
+    category: MemoryRecord['category'];
+    content: string;
+    confidence: number;
+    importance: number;
+    decayCurve: MemoryRecord['decayCurve'];
+    source?: string;
+    relatedEntities?: string[];
+  }) => Promise<MemoryRecord>;
+  updateMemory: (id: string, patch: Partial<MemoryRecord>) => Promise<void>;
+  deleteMemory: (id: string) => Promise<void>;
+
+  // Knowledge Base
+  collections: KnowledgeCollection[];
+  documents: KnowledgeDocument[];
+  knowledgeLoading: boolean;
+  knowledgeError: string | null;
+  loadKnowledge: () => Promise<void>;
+  addCollection: (name: string, description?: string) => Promise<KnowledgeCollection>;
+  removeCollection: (id: string) => Promise<void>;
+  uploadDocument: (input: {
+    collectionId: string;
+    filename: string;
+    fileType: KnowledgeDocument['fileType'];
+    content: string;
+    autoIngest?: boolean;
+    chunkSize?: number;
+    chunkOverlap?: number;
+    chunkStrategy?: ChunkStrategy;
+  }) => Promise<KnowledgeDocument>;
+  uploadDocumentFile: (
+    collectionId: string,
+    file: File,
+    options?: {
+      autoIngest?: boolean;
+      chunkSize?: number;
+      chunkOverlap?: number;
+      chunkStrategy?: ChunkStrategy;
+    },
+  ) => Promise<KnowledgeDocument>;
+  ingestDocument: (
+    documentId: string,
+    config: {
+      chunkSize: number;
+      chunkOverlap: number;
+      chunkStrategy: ChunkStrategy;
+    },
+  ) => Promise<KnowledgeDocument>;
+  removeDocument: (id: string) => Promise<void>;
+  searchKnowledgeBase: (
+    query: string,
+    collectionId?: string,
+  ) => Promise<BackendKnowledgeSearchResult[]>;
+
+  // Notifications
+  notifications: NotificationItem[];
+  notificationsLoading: boolean;
+  notificationsError: string | null;
+  loadNotifications: () => Promise<void>;
+  markNotificationRead: (id: string) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
+  clearNotifications: () => Promise<void>;
+}
+
+export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
+  sidebarCollapsed: false,
+  mobileNavOpen: false,
+  commandPaletteOpen: false,
+  toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
+  setMobileNavOpen: (open) => set({ mobileNavOpen: open }),
+  setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
+
+  workspaceBootstrapped: false,
+  workspaceLoading: false,
+  workspaceError: null,
+
+  bootstrapWorkspace: async () => {
+    set({ workspaceLoading: true, workspaceError: null });
+    const authUser = useAuthStore.getState().user;
+    if (authUser) {
+      set({ user: mapUser(authUser) });
+    }
+
+    const results = await Promise.allSettled([
+      fetchCurrentUser().then((u) => {
+        useAuthStore.getState().setUser(u);
+        set({ user: mapUser(u) });
+      }),
+      get().loadProviderSettings(),
+      get().loadTasks(),
+      get().loadMemories(),
+      get().loadKnowledge(),
+      get().loadNotifications(),
+    ]);
+
+    const rejected = results.find((r) => r.status === 'rejected');
+    set({
+      workspaceBootstrapped: true,
+      workspaceLoading: false,
+      workspaceError:
+        rejected && rejected.status === 'rejected'
+          ? rejected.reason instanceof Error
+            ? rejected.reason.message
+            : 'Some workspace data failed to load'
+          : null,
+    });
+  },
+
+  resetWorkspace: () =>
+    set({
+      workspaceBootstrapped: false,
+      workspaceLoading: false,
+      workspaceError: null,
+      user: DEFAULT_USER,
+      provider: DEFAULT_PROVIDER,
+      availableModels: [],
+      providerLoading: false,
+      providerLoaded: false,
+      providerError: null,
+      tasks: [],
+      tasksLoading: false,
+      tasksError: null,
+      memories: [],
+      memoriesLoading: false,
+      memoriesError: null,
+      collections: [],
+      documents: [],
+      knowledgeLoading: false,
+      knowledgeError: null,
+      notifications: [],
+      notificationsLoading: false,
+      notificationsError: null,
+    }),
+
+  user: DEFAULT_USER,
+  updateUserProfile: async (patch) => {
+    const updated = await updateCurrentUser({
+      name: patch.name,
+      role: patch.role,
+      workspace_name: patch.workspaceName,
+      workspace_slug: patch.workspaceSlug,
+    });
+    useAuthStore.getState().setUser(updated);
+    set({ user: mapUser(updated) });
+  },
+
+  preferences: DEFAULT_PREFERENCES,
+  updatePreferences: (patch) =>
+    set((s) => ({
+      preferences: { ...s.preferences, ...patch },
+    })),
+
+  provider: DEFAULT_PROVIDER,
+  availableModels: [],
+  sectionModels: readStoredSectionModels(),
+  providerLoading: false,
+  providerLoaded: false,
+  providerError: null,
+
+  getSectionModel: (section) => {
+    const state = get();
+    const chosen = state.sectionModels[section];
+    if (chosen) {
+      if (
+        state.availableModels.length === 0 ||
+        state.availableModels.some((m) => m.id === chosen)
+      ) {
+        return chosen;
+      }
+    }
+    return state.provider.selectedModel || state.availableModels[0]?.id || '';
+  },
+
+  setSectionModel: (section, model) => {
+    set((s) => {
+      const next = { ...s.sectionModels, [section]: model };
+      writeStoredSectionModels(next);
+      return { sectionModels: next };
+    });
+  },
+
+  loadProviderSettings: async () => {
+    if (get().providerLoading) return;
+    set({ providerLoading: true, providerError: null });
+    try {
+      const settings = await fetchProviderSettings();
+      const baseProvider: AIProviderConfig = {
+        ...get().provider,
+        status: settings.status,
+        maskedKey: settings.masked_api_key,
+        selectedModel: settings.selected_model ?? '',
+        lastValidatedAt: settings.last_validated_at,
+        errorMessage: settings.error_message ?? undefined,
+      };
+      set({ provider: baseProvider });
+
+      if (settings.configured || settings.masked_api_key) {
+        try {
+          const models = await fetchGoogleModels();
+          const mapped = models.map(mapModel);
+          const currentSelected = baseProvider.selectedModel;
+          const resolvedModel =
+            mapped.some((m) => m.id === currentSelected)
+              ? currentSelected
+              : mapped[0]?.id ?? currentSelected;
+
+          set({
+            availableModels: mapped,
+            provider: {
+              ...baseProvider,
+              selectedModel: resolvedModel,
+              errorMessage: settings.error_message ?? undefined,
+            },
+            providerLoaded: true,
+            providerError: null,
+          });
+        } catch (err) {
+          const msg =
+            err instanceof Error ? err.message : 'Unable to fetch live Gemini models';
+          set({
+            availableModels: [],
+            provider: {
+              ...baseProvider,
+              status: 'error',
+              errorMessage: msg,
+            },
+            providerLoaded: true,
+            providerError: msg,
+          });
+        }
+      } else {
+        set({
+          availableModels: [],
+          providerLoaded: true,
+          providerError: null,
+        });
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Unable to load provider settings';
+      set({
+        providerError: msg,
+        providerLoaded: true,
+      });
+    } finally {
+      set({ providerLoading: false });
+    }
+  },
+
+  saveProviderKey: async (rawKey) => {
+    set({ providerLoading: true, providerError: null, availableModels: [] });
+    try {
+      const currentModel = get().provider.selectedModel || undefined;
+      const settings = await saveProviderApiKey(rawKey.trim(), currentModel);
+      const models = await fetchGoogleModels();
+      const mapped = models.map(mapModel);
+      const selectedModel = settings.selected_model ?? mapped[0]?.id ?? '';
+
+      set((s) => ({
+        provider: {
+          ...s.provider,
+          status: settings.status,
+          maskedKey: settings.masked_api_key,
+          selectedModel,
+          lastValidatedAt: settings.last_validated_at,
+          errorMessage: settings.error_message ?? undefined,
+        },
+        availableModels: mapped,
+        providerLoading: false,
+        providerLoaded: true,
+        providerError: null,
+      }));
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Unable to save API key';
+      set((s) => ({
+        providerLoading: false,
+        providerError: msg,
+        provider: {
+          ...s.provider,
+          status: 'error',
+          errorMessage: msg,
+        },
+      }));
+      throw error;
+    }
+  },
+
+  removeProviderKey: async () => {
+    await removeProviderApiKey();
+    set((s) => ({
+      provider: {
+        ...s.provider,
+        status: 'disconnected',
+        maskedKey: null,
+        selectedModel: '',
+        lastValidatedAt: null,
+        errorMessage: undefined,
+      },
+      availableModels: [],
+      providerLoaded: true,
+      providerError: null,
+    }));
+  },
+
+  setProviderModel: async (model) => {
+    const previous = get().provider.selectedModel;
+    set((s) => ({
+      provider: { ...s.provider, selectedModel: model },
+    }));
+    if (get().provider.maskedKey) {
+      try {
+        const updated = await updateSelectedProviderModel(model);
+        set((s) => ({
+          provider: {
+            ...s.provider,
+            selectedModel: updated.selected_model ?? model,
+            status: updated.status,
+            lastValidatedAt: updated.last_validated_at,
+            errorMessage: updated.error_message ?? undefined,
+          },
+        }));
+      } catch (err) {
+        set((s) => ({
+          provider: { ...s.provider, selectedModel: previous },
+        }));
+        throw err;
+      }
+    }
+  },
+
+  testProvider: async () => {
+    set((s) => ({
+      provider: { ...s.provider, status: 'validating', errorMessage: undefined },
+      providerError: null,
+    }));
+    try {
+      const result = await testProviderConnection();
+      set((s) => ({
+        provider: {
+          ...s.provider,
+          status: result.status,
+          lastValidatedAt: result.last_validated_at,
+          errorMessage: result.status === 'error' ? result.message : undefined,
+        },
+        providerError: result.status === 'error' ? result.message : null,
+      }));
+      if (result.status === 'connected') {
+        const models = await fetchGoogleModels();
+        set({ availableModels: models.map(mapModel), providerLoaded: true });
+      }
+      return result.status === 'connected';
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Validation failed';
+      set((s) => ({
+        provider: {
+          ...s.provider,
+          status: 'error',
+          errorMessage: msg,
+        },
+        providerError: msg,
+      }));
+      return false;
+    }
+  },
+
+  tasks: [],
+  tasksLoading: false,
+  tasksError: null,
+
+  loadTasks: async () => {
+    set({ tasksLoading: true, tasksError: null });
+    try {
+      const page = await fetchTasks(0, 100);
+      set({ tasks: page.items.map(mapTask), tasksLoading: false });
+    } catch (err) {
+      set({
+        tasksLoading: false,
+        tasksError: err instanceof Error ? err.message : 'Failed to load tasks',
+      });
+    }
+  },
+
+  addTask: async (input) => {
+    const created = await createTask({
+      title: input.title,
+      description: input.description,
+      status: input.status,
+      priority: input.priority,
+      due_date: input.dueDate || null,
+      due_time_label: input.dueTimeLabel,
+      reminder: input.reminder,
+      tags: input.tags,
+    });
+    const mapped = mapTask(created);
+    set((s) => ({ tasks: [mapped, ...s.tasks] }));
+    return mapped;
+  },
+
+  updateTask: async (id, patch) => {
+    const updated = await updateTask(id, {
+      title: patch.title,
+      description: patch.description,
+      status: patch.status,
+      priority: patch.priority,
+      due_date: patch.dueDate !== undefined ? patch.dueDate || null : undefined,
+      due_time_label: patch.dueTimeLabel,
+      reminder: patch.reminder,
+      tags: patch.tags,
+    });
+    const mapped = mapTask(updated);
+    set((s) => ({
+      tasks: s.tasks.map((t) => (t.id === id ? mapped : t)),
+    }));
+  },
+
+  toggleTaskStatus: async (id) => {
+    const current = get().tasks.find((t) => t.id === id);
+    if (!current) return;
+    const nextStatus = current.status === 'completed' ? 'today' : 'completed';
+    await get().updateTask(id, { status: nextStatus });
+  },
+
+  deleteTask: async (id) => {
+    await deleteTask(id);
+    set((s) => ({ tasks: s.tasks.filter((t) => t.id !== id) }));
+  },
+
+  memories: [],
+  memoriesLoading: false,
+  memoriesError: null,
+
+  loadMemories: async () => {
+    set({ memoriesLoading: true, memoriesError: null });
+    try {
+      const page = await fetchMemories(0, 100);
+      set({ memories: page.items.map(mapMemory), memoriesLoading: false });
+    } catch (err) {
+      set({
+        memoriesLoading: false,
+        memoriesError: err instanceof Error ? err.message : 'Failed to load memories',
+      });
+    }
+  },
+
+  searchMemories: async (query) => {
+    const hits = await searchMemoriesApi(query, 20);
+    return hits.map((hit) => ({
+      memory: mapMemory(hit.memory),
+      score: hit.score,
+    }));
+  },
+
+  addMemory: async (input) => {
+    const created = await createMemory({
+      category: input.category,
+      content: input.content,
+      source: input.source ?? 'Manual Entry',
+      source_snippet: `Manually committed by user: "${input.content}"`,
+      confidence: input.confidence,
+      importance: input.importance,
+      decay_curve: input.decayCurve,
+      related_entities: input.relatedEntities ?? [],
+    });
+    const mapped = mapMemory(created);
+    set((s) => ({ memories: [mapped, ...s.memories] }));
+    return mapped;
+  },
+
+  updateMemory: async (id, patch) => {
+    const updated = await updateMemory(id, {
+      category: patch.category,
+      content: patch.content,
+      source: patch.source,
+      source_snippet: patch.sourceSnippet,
+      confidence: patch.confidence,
+      importance: patch.importance,
+      decay_curve: patch.decayCurve,
+      related_entities: patch.relatedEntities,
+    });
+    const mapped = mapMemory(updated);
+    set((s) => ({
+      memories: s.memories.map((m) => (m.id === id ? mapped : m)),
+    }));
+  },
+
+  deleteMemory: async (id) => {
+    await deleteMemory(id);
+    set((s) => ({ memories: s.memories.filter((m) => m.id !== id) }));
+  },
+
+  collections: [],
+  documents: [],
+  knowledgeLoading: false,
+  knowledgeError: null,
+
+  loadKnowledge: async () => {
+    set({ knowledgeLoading: true, knowledgeError: null });
+    try {
+      const [cols, docs] = await Promise.all([
+        fetchCollections(0, 100),
+        fetchDocuments(undefined, 0, 100),
+      ]);
+      set({
+        collections: cols.items.map(mapCollection),
+        documents: docs.items.map(mapDocument),
+        knowledgeLoading: false,
+      });
+    } catch (err) {
+      set({
+        knowledgeLoading: false,
+        knowledgeError:
+          err instanceof Error ? err.message : 'Failed to load knowledge base',
+      });
+    }
+  },
+
+  addCollection: async (name, description = '') => {
+    const created = await createCollection({ name, description });
+    const mapped = mapCollection(created);
+    set((s) => ({ collections: [mapped, ...s.collections] }));
+    return mapped;
+  },
+
+  removeCollection: async (id) => {
+    await deleteCollection(id);
+    set((s) => ({
+      collections: s.collections.filter((c) => c.id !== id),
+      documents: s.documents.filter((d) => d.collectionId !== id),
+    }));
+  },
+
+  uploadDocument: async (input) => {
+    const created = await createDocument({
+      collection_id: input.collectionId,
+      filename: input.filename,
+      file_type: input.fileType,
+      content: input.content,
+      auto_ingest: input.autoIngest,
+      chunk_size: input.chunkSize,
+      chunk_overlap: input.chunkOverlap,
+      chunk_strategy: input.chunkStrategy,
+    });
+    const mapped = mapDocument(created);
+    set((s) => ({
+      documents: [mapped, ...s.documents],
+    }));
+    await get().loadKnowledge();
+    return mapped;
+  },
+
+  uploadDocumentFile: async (collectionId, file, options) => {
+    const created = await uploadDocumentFileApi(collectionId, file, options);
+    const mapped = mapDocument(created);
+    set((s) => ({
+      documents: [mapped, ...s.documents],
+    }));
+    await get().loadKnowledge();
+    return mapped;
+  },
+
+  ingestDocument: async (documentId, config) => {
+    const updated = await ingestDocumentApi(documentId, {
+      chunk_size: config.chunkSize,
+      chunk_overlap: config.chunkOverlap,
+      chunk_strategy: config.chunkStrategy,
+    });
+    const mapped = mapDocument(updated);
+    set((s) => ({
+      documents: s.documents.map((doc) => (doc.id === documentId ? mapped : doc)),
+    }));
+    await get().loadKnowledge();
+    return mapped;
+  },
+
+  removeDocument: async (id) => {
+    await deleteDocument(id);
+    set((s) => ({
+      documents: s.documents.filter((d) => d.id !== id),
+    }));
+    await get().loadKnowledge();
+  },
+
+  searchKnowledgeBase: async (query, collectionId) =>
+    searchKnowledge(query, collectionId, 10),
+
+  notifications: [],
+  notificationsLoading: false,
+  notificationsError: null,
+
+  loadNotifications: async () => {
+    set({ notificationsLoading: true, notificationsError: null });
+    try {
+      const page = await fetchNotifications(0, 100);
+      set({
+        notifications: page.items.map(mapNotification),
+        notificationsLoading: false,
+      });
+    } catch (err) {
+      set({
+        notificationsLoading: false,
+        notificationsError:
+          err instanceof Error ? err.message : 'Failed to load notifications',
+      });
+    }
+  },
+
+  markNotificationRead: async (id) => {
+    await markNotificationReadApi(id);
+    set((s) => ({
+      notifications: s.notifications.map((n) =>
+        n.id === id ? { ...n, read: true } : n,
+      ),
+    }));
+  },
+
+  markAllNotificationsRead: async () => {
+    await markAllNotificationsReadApi();
+    set((s) => ({
+      notifications: s.notifications.map((n) => ({ ...n, read: true })),
+    }));
+  },
+
+  clearNotifications: async () => {
+    await clearNotificationsApi();
+    set({ notifications: [] });
+  },
+}));

@@ -1,0 +1,473 @@
+import { create } from 'zustand';
+import {
+  createConversation as createConversationApi,
+  deleteConversation as deleteConversationApi,
+  fetchConversation,
+  fetchConversations,
+  streamChatMessage,
+  streamRegenerateChatMessage,
+  updateConversation as updateConversationApi,
+  type BackendConversation,
+} from '@/services/chatApi';
+import type { AIModelId, ChatMessage, CitationSource, Conversation } from '@/types';
+import { useWorkspaceStore } from './useWorkspaceStore';
+
+interface AssistantState {
+  conversations: Conversation[];
+  activeConversationId: string;
+  draftPrompt: string;
+  isLoading: boolean;
+  isStreaming: boolean;
+  error: string | null;
+  streamAbortController: AbortController | null;
+
+  initialize: () => Promise<void>;
+  resetAssistant: () => void;
+  setActiveConversation: (id: string) => void;
+  loadConversationDetail: (id: string) => Promise<void>;
+  setDraftPrompt: (prompt: string) => void;
+  createConversation: (initialTitle?: string, modelOverride?: string) => Promise<string>;
+  renameConversation: (id: string, title: string) => Promise<void>;
+  togglePinConversation: (id: string) => Promise<void>;
+  deleteConversation: (id: string) => Promise<void>;
+  setConversationModel: (id: string, model: AIModelId) => Promise<void>;
+  setMessageFeedback: (
+    convId: string,
+    msgId: string,
+    feedback: 'up' | 'down' | null,
+  ) => void;
+  sendMessage: (text: string, attachmentNames?: string[]) => Promise<void>;
+  stopStreaming: () => void;
+  regenerateLastResponse: () => Promise<void>;
+}
+
+function formatTimestamp(value: string): string {
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  return d.toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function mapConversation(apiConversation: BackendConversation): Conversation {
+  const messages: ChatMessage[] = (apiConversation.messages ?? []).map((message) => {
+    const citations: CitationSource[] = (message.citations ?? []).map((c) => ({
+      id: c.id,
+      label: c.label,
+      type: c.source_type,
+      location: c.location ?? undefined,
+      confidence: c.confidence ?? undefined,
+    }));
+
+    return {
+      id: message.id,
+      role: message.role,
+      content: message.content,
+      timestamp: formatTimestamp(message.created_at),
+      model: message.role === 'assistant' ? apiConversation.model : undefined,
+      citations: citations.length > 0 ? citations : undefined,
+      feedback: null,
+    };
+  });
+
+  const tokenCount = (apiConversation.messages ?? []).reduce(
+    (total, message) => {
+      const recorded = (message.input_tokens || 0) + (message.output_tokens || 0);
+      return total + (recorded > 0 ? recorded : Math.ceil(message.content.length / 4));
+    },
+    0,
+  );
+
+  return {
+    id: apiConversation.id,
+    sessionId: apiConversation.id.slice(0, 8),
+    title: apiConversation.title,
+    preview: apiConversation.preview,
+    tag: 'Gemini',
+    group: 'Today',
+    updatedAt: formatTimestamp(apiConversation.updated_at),
+    tokenCount,
+    pinned: apiConversation.pinned,
+    model: apiConversation.model as AIModelId,
+    messages,
+  };
+}
+
+function replaceConversation(
+  conversations: Conversation[],
+  updatedConversation: Conversation,
+): Conversation[] {
+  return conversations.map((conversation) =>
+    conversation.id === updatedConversation.id ? updatedConversation : conversation,
+  );
+}
+
+export const useAssistantStore = create<AssistantState>((set, get) => ({
+  conversations: [],
+  activeConversationId: '',
+  draftPrompt: '',
+  isLoading: false,
+  isStreaming: false,
+  error: null,
+  streamAbortController: null,
+
+  resetAssistant: () => {
+    get().streamAbortController?.abort();
+    set({
+      conversations: [],
+      activeConversationId: '',
+      draftPrompt: '',
+      isLoading: false,
+      isStreaming: false,
+      error: null,
+      streamAbortController: null,
+    });
+  },
+
+  initialize: async () => {
+    set({ isLoading: true, error: null });
+    try {
+      const page = await fetchConversations(0, 50);
+      const conversations = page.items.map(mapConversation);
+      const activeId = get().activeConversationId;
+      const nextActive = conversations.some((c) => c.id === activeId)
+        ? activeId
+        : conversations[0]?.id ?? '';
+
+      set({
+        conversations,
+        activeConversationId: nextActive,
+        isLoading: false,
+      });
+
+      if (nextActive) {
+        await get().loadConversationDetail(nextActive);
+      }
+    } catch (error) {
+      set({
+        isLoading: false,
+        error:
+          error instanceof Error ? error.message : 'Unable to load conversations',
+      });
+    }
+  },
+
+  loadConversationDetail: async (id) => {
+    try {
+      const detail = await fetchConversation(id);
+      const mapped = mapConversation(detail);
+      set((state) => ({
+        conversations: replaceConversation(state.conversations, mapped),
+      }));
+    } catch {
+      // Keep list preview if detail fetch fails transiently.
+    }
+  },
+
+  setActiveConversation: (id) => {
+    set({ activeConversationId: id });
+    void get().loadConversationDetail(id);
+  },
+
+  setDraftPrompt: (prompt) => set({ draftPrompt: prompt }),
+
+  createConversation: async (initialTitle, modelOverride) => {
+    const workspaceState = useWorkspaceStore.getState();
+    const model =
+      modelOverride ||
+      workspaceState.getSectionModel('assistant') ||
+      workspaceState.provider.selectedModel ||
+      workspaceState.availableModels[0]?.id ||
+      '';
+    if (!model) {
+      const error = new Error(
+        'Configure a Gemini API key and select a live model in Settings first.',
+      );
+      set({ error: error.message });
+      throw error;
+    }
+
+    const conversation = await createConversationApi(
+      initialTitle?.trim() || 'New conversation',
+      model,
+    );
+    const mapped = mapConversation(conversation);
+
+    set((state) => ({
+      conversations: [mapped, ...state.conversations],
+      activeConversationId: mapped.id,
+      error: null,
+    }));
+
+    return mapped.id;
+  },
+
+  renameConversation: async (id, title) => {
+    const clean = title.trim();
+    if (!clean) return;
+    const updated = await updateConversationApi(id, { title: clean });
+    set((state) => ({
+      conversations: state.conversations.map((c) =>
+        c.id === id ? { ...c, title: updated.title } : c,
+      ),
+    }));
+  },
+
+  togglePinConversation: async (id) => {
+    const current = get().conversations.find((c) => c.id === id);
+    if (!current) return;
+    const updated = await updateConversationApi(id, { pinned: !current.pinned });
+    set((state) => ({
+      conversations: state.conversations.map((c) =>
+        c.id === id ? { ...c, pinned: updated.pinned } : c,
+      ),
+    }));
+  },
+
+  deleteConversation: async (id) => {
+    await deleteConversationApi(id);
+    set((state) => {
+      const remaining = state.conversations.filter((c) => c.id !== id);
+      const nextActive =
+        state.activeConversationId === id
+          ? remaining[0]?.id ?? ''
+          : state.activeConversationId;
+      return {
+        conversations: remaining,
+        activeConversationId: nextActive,
+      };
+    });
+  },
+
+  setConversationModel: async (id, model) => {
+    const updated = await updateConversationApi(id, { model });
+    useWorkspaceStore.getState().setSectionModel('assistant', updated.model);
+    set((state) => ({
+      conversations: state.conversations.map((c) =>
+        c.id === id ? { ...c, model: updated.model as AIModelId } : c,
+      ),
+    }));
+  },
+
+  setMessageFeedback: (convId, msgId, feedback) =>
+    set((state) => ({
+      conversations: state.conversations.map((conversation) =>
+        conversation.id === convId
+          ? {
+              ...conversation,
+              messages: conversation.messages.map((message) =>
+                message.id === msgId ? { ...message, feedback } : message,
+              ),
+            }
+          : conversation,
+      ),
+    })),
+
+  stopStreaming: () => {
+    get().streamAbortController?.abort();
+    set({ isStreaming: false, streamAbortController: null });
+  },
+
+  sendMessage: async (rawText, attachmentNames = []) => {
+    const text = rawText.trim();
+    if (!text && attachmentNames.length === 0) return;
+
+    let conversationId = get().activeConversationId;
+    if (!conversationId) {
+      conversationId = await get().createConversation(text.slice(0, 42));
+    }
+
+    const conversation = get().conversations.find(
+      (item) => item.id === conversationId,
+    );
+    if (!conversation) return;
+
+    const messageText = attachmentNames.length
+      ? `[Attached files: ${attachmentNames.join(', ')}]\n\n${text}`
+      : text;
+
+    const nowLabel = formatTimestamp(new Date().toISOString());
+    const optimisticUserMessage: ChatMessage = {
+      id: `pending-user-${Date.now()}`,
+      role: 'user',
+      content: messageText,
+      timestamp: nowLabel,
+    };
+
+    const streamingAssistantId = `streaming-assistant-${Date.now()}`;
+    const streamingAssistantMessage: ChatMessage = {
+      id: streamingAssistantId,
+      role: 'assistant',
+      content: '',
+      timestamp: nowLabel,
+      model: conversation.model,
+      feedback: null,
+    };
+
+    const controller = new AbortController();
+
+    set((state) => ({
+      draftPrompt: '',
+      isStreaming: true,
+      error: null,
+      streamAbortController: controller,
+      conversations: state.conversations.map((item) =>
+        item.id === conversationId
+          ? {
+              ...item,
+              preview: messageText.slice(0, 90),
+              messages: [
+                ...item.messages,
+                optimisticUserMessage,
+                streamingAssistantMessage,
+              ],
+            }
+          : item,
+      ),
+    }));
+
+    try {
+      await streamChatMessage(
+        conversationId,
+        messageText,
+        conversation.model,
+        {
+          onDelta: (delta) => {
+            set((state) => ({
+              conversations: state.conversations.map((item) =>
+                item.id === conversationId
+                  ? {
+                      ...item,
+                      messages: item.messages.map((msg) =>
+                        msg.id === streamingAssistantId
+                          ? { ...msg, content: msg.content + delta }
+                          : msg,
+                      ),
+                    }
+                  : item,
+              ),
+            }));
+          },
+        },
+        controller.signal,
+      );
+
+      const updatedApiConversation = await fetchConversation(conversationId);
+      const updatedConversation = mapConversation(updatedApiConversation);
+
+      set((state) => ({
+        conversations: replaceConversation(state.conversations, updatedConversation),
+        isStreaming: false,
+        streamAbortController: null,
+      }));
+    } catch (error) {
+      set((state) => ({
+        isStreaming: false,
+        streamAbortController: null,
+        error: error instanceof Error ? error.message : 'Unable to send message',
+        conversations: state.conversations.map((item) =>
+          item.id === conversationId
+            ? {
+                ...item,
+                messages: item.messages.filter(
+                  (message) =>
+                    message.id !== optimisticUserMessage.id &&
+                    message.id !== streamingAssistantId,
+                ),
+              }
+            : item,
+        ),
+      }));
+    }
+  },
+
+  regenerateLastResponse: async () => {
+    const conversation = get().conversations.find(
+      (item) => item.id === get().activeConversationId,
+    );
+    if (!conversation || get().isStreaming) return;
+
+    const lastUserIndex = (() => {
+      for (let i = conversation.messages.length - 1; i >= 0; i -= 1) {
+        if (conversation.messages[i]?.role === 'user') return i;
+      }
+      return -1;
+    })();
+    if (lastUserIndex === -1) return;
+
+    const previousMessages = conversation.messages;
+    const baseMessages = conversation.messages.slice(0, lastUserIndex + 1);
+    const streamingAssistantId = `streaming-regenerate-${Date.now()}`;
+    const streamingAssistantMessage: ChatMessage = {
+      id: streamingAssistantId,
+      role: 'assistant',
+      content: '',
+      timestamp: formatTimestamp(new Date().toISOString()),
+      model: conversation.model,
+      feedback: null,
+    };
+    const controller = new AbortController();
+
+    set((state) => ({
+      isStreaming: true,
+      error: null,
+      streamAbortController: controller,
+      conversations: state.conversations.map((item) =>
+        item.id === conversation.id
+          ? {
+              ...item,
+              messages: [...baseMessages, streamingAssistantMessage],
+            }
+          : item,
+      ),
+    }));
+
+    try {
+      await streamRegenerateChatMessage(
+        conversation.id,
+        conversation.model,
+        {
+          onDelta: (delta) => {
+            set((state) => ({
+              conversations: state.conversations.map((item) =>
+                item.id === conversation.id
+                  ? {
+                      ...item,
+                      messages: item.messages.map((msg) =>
+                        msg.id === streamingAssistantId
+                          ? { ...msg, content: msg.content + delta }
+                          : msg,
+                      ),
+                    }
+                  : item,
+              ),
+            }));
+          },
+        },
+        controller.signal,
+      );
+
+      const updatedApiConversation = await fetchConversation(conversation.id);
+      const updatedConversation = mapConversation(updatedApiConversation);
+
+      set((state) => ({
+        conversations: replaceConversation(state.conversations, updatedConversation),
+        isStreaming: false,
+        streamAbortController: null,
+      }));
+    } catch (error) {
+      set((state) => ({
+        isStreaming: false,
+        streamAbortController: null,
+        error:
+          error instanceof Error ? error.message : 'Unable to regenerate response',
+        conversations: state.conversations.map((item) =>
+          item.id === conversation.id
+            ? { ...item, messages: previousMessages }
+            : item,
+        ),
+      }));
+    }
+  },
+}));

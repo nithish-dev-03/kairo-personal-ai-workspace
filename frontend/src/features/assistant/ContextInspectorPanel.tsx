@@ -1,0 +1,238 @@
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Bot, FileText, PanelRightClose, Search, Sliders } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { useAssistantStore } from '@/store/useAssistantStore';
+import { useWorkspaceStore } from '@/store/useWorkspaceStore';
+
+interface ContextInspectorPanelProps {
+  onClose?: () => void;
+  className?: string;
+}
+
+export function ContextInspectorPanel({
+  onClose,
+  className,
+}: ContextInspectorPanelProps) {
+  const navigate = useNavigate();
+  const memories = useWorkspaceStore((s) => s.memories);
+  const documents = useWorkspaceStore((s) => s.documents);
+  const provider = useWorkspaceStore((s) => s.provider);
+  const conversations = useAssistantStore((s) => s.conversations);
+  const activeConversationId = useAssistantStore((s) => s.activeConversationId);
+  const [tab, setTab] = useState<'memories' | 'sources' | 'tools'>('memories');
+
+  const activeConv = conversations.find((c) => c.id === activeConversationId);
+  const activeCitations =
+    activeConv?.messages
+      .slice()
+      .reverse()
+      .find((m) => m.role === 'assistant' && m.citations && m.citations.length > 0)
+      ?.citations ?? [];
+
+  return (
+    <aside
+      className={cn(
+        'flex h-full flex-col justify-between rounded-xl border border-border-subtle bg-sidebar p-3',
+        className
+      )}
+    >
+      <div className="flex flex-col gap-3 min-h-0 flex-1">
+        <div className="flex items-center justify-between px-0.5">
+          <div className="flex items-center gap-1.5">
+            <Search className="h-4 w-4 text-primary" />
+            <span className="text-[14px] font-medium text-foreground">
+              Context Inspector
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Hide context inspector"
+                className="rounded p-1 text-secondary-foreground hover:bg-surface-hover hover:text-foreground"
+              >
+                <PanelRightClose className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Tabbed Selector */}
+        <div className="grid grid-cols-3 rounded-lg bg-surface p-1">
+          {(['memories', 'sources', 'tools'] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setTab(t)}
+              className={cn(
+                'rounded-md py-1 text-[11px] font-medium capitalize transition-colors',
+                tab === t
+                  ? 'bg-primary-muted text-primary'
+                  : 'text-secondary-foreground hover:text-foreground'
+              )}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex-1 overflow-y-auto space-y-3 pr-0.5">
+          {/* Active Provider Card */}
+          <div className="rounded-lg border border-border-subtle bg-surface p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                Active Model
+              </span>
+              <span className="inline-flex items-center gap-1 font-mono text-[11px] text-primary">
+                <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                {provider.status}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="flex h-7 w-7 items-center justify-center rounded-md bg-primary-muted text-primary">
+                <Bot className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-foreground truncate">
+                  {activeConv?.model || provider.selectedModel || 'No model selected'}
+                </p>
+                <p className="font-mono text-[10px] text-muted-foreground">
+                  pgvector hybrid RAG
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {tab === 'memories' && (
+            <div className="rounded-lg border border-border-subtle bg-surface p-3 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                  Workspace Memories
+                </span>
+                <span className="font-mono text-[11px] text-primary">
+                  {memories.length} stored
+                </span>
+              </div>
+
+              {memories.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  No memories stored yet. Add memories to ground responses.
+                </p>
+              ) : (
+                memories.slice(0, 4).map((m) => (
+                  <div
+                    key={m.id}
+                    className="rounded-md bg-surface-elevated p-2.5 space-y-1 border-l-2 border-primary"
+                  >
+                    <p className="text-xs leading-snug text-foreground line-clamp-2">
+                      {m.content}
+                    </p>
+                    <div className="flex items-center justify-between font-mono text-[10px] text-muted-foreground">
+                      <span className="text-primary uppercase">{m.category}</span>
+                      <span>conf: {(m.confidence / 100).toFixed(2)}</span>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {tab === 'sources' && (
+            <div className="rounded-lg border border-border-subtle bg-surface p-3 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                  {activeCitations.length > 0 ? 'Turn Citations' : 'Indexed Documents'}
+                </span>
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  {activeCitations.length > 0
+                    ? `${activeCitations.length} cited`
+                    : `${documents.length} docs`}
+                </span>
+              </div>
+              {activeCitations.length > 0 ? (
+                activeCitations.map((cit) => (
+                  <div
+                    key={cit.id}
+                    className="flex items-start gap-2 rounded-md bg-surface-elevated p-2.5"
+                  >
+                    <FileText className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-medium text-foreground">
+                        {cit.label}
+                      </p>
+                      <p className="font-mono text-[10px] text-muted-foreground">
+                        {cit.type}
+                        {cit.location ? ` · ${cit.location}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                ))
+              ) : documents.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  Upload documents in Knowledge Base to enable RAG citations.
+                </p>
+              ) : (
+                documents.slice(0, 4).map((doc) => (
+                  <div
+                    key={doc.id}
+                    className="flex items-start gap-2 rounded-md bg-surface-elevated p-2.5"
+                  >
+                    <FileText className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-medium text-foreground">
+                        {doc.filename}
+                      </p>
+                      <p className="font-mono text-[10px] text-muted-foreground">
+                        {doc.vectorCount} chunks · {doc.sizeLabel}
+                      </p>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {tab === 'tools' && (
+            <div className="rounded-lg border border-border-subtle bg-surface p-3 space-y-2">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                Active Retrieval Capabilities
+              </span>
+              <div className="rounded-md bg-surface-elevated p-2.5 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-foreground">pgvector Memory Search</span>
+                  <span className="font-mono text-[10px] text-primary">enabled</span>
+                </div>
+                <p className="font-mono text-[10px] text-muted-foreground">
+                  Scoping: user + workspace
+                </p>
+              </div>
+              <div className="rounded-md bg-surface-elevated p-2.5 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-foreground">Knowledge Chunk RAG</span>
+                  <span className="font-mono text-[10px] text-primary">enabled</span>
+                </div>
+                <p className="font-mono text-[10px] text-muted-foreground">
+                  {documents.length} workspace document(s)
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-2 flex items-center justify-between border-t border-border-subtle px-1 pt-2">
+        <button
+          type="button"
+          onClick={() => navigate('/settings')}
+          className="inline-flex items-center gap-1.5 text-[11px] text-secondary-foreground hover:text-foreground transition-colors"
+        >
+          <Sliders className="h-3.5 w-3.5" />
+          <span>Provider Settings</span>
+        </button>
+        <span className="font-mono text-[10px] text-muted-foreground">Live Context</span>
+      </div>
+    </aside>
+  );
+}

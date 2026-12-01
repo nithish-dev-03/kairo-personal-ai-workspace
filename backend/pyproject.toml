@@ -1,0 +1,39 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "backend"
+version = "0.2.0"
+description = "Production backend API for the Kairo personal AI workspace."
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "alembic>=1.20.1",
+    "argon2-cffi>=25.1.0",
+    "cryptography>=46.0.0",
+    "fastapi[standard]>=0.165.0",
+    "google-genai>=1.56.0",
+    "httpx>=0.28.0",
+    "langchain>=1.5.2",
+    "langchain-google-genai>=4.5.3",
+    "pgvector>=0.5.1",
+    "psycopg>=3.3.9",
+    "pydantic-settings>=2.10.0",
+    "pyjwt>=2.15.1",
+    "pypdf>=7.2.0",
+    "sqlalchemy>=2.1.9",
+    "uvicorn[standard]>=0.55.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kairo_api"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "."]

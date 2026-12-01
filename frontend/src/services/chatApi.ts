@@ -1,0 +1,225 @@
+import { apiRequest, apiStreamRequest } from './apiClient';
+
+export interface BackendCitation {
+  id: string;
+  label: string;
+  source_type: 'document' | 'memory';
+  location?: string | null;
+  confidence?: number | null;
+}
+
+export interface BackendMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  input_tokens: number;
+  output_tokens: number;
+  citations: BackendCitation[];
+  created_at: string;
+}
+
+export interface BackendConversation {
+  id: string;
+  title: string;
+  preview: string;
+  model: string;
+  pinned: boolean;
+  updated_at: string;
+  messages: BackendMessage[];
+}
+
+export interface ChatResponse {
+  message_id: string;
+  role: 'assistant';
+  content: string;
+  model: string;
+  usage: {
+    input_tokens: number;
+    output_tokens: number;
+  };
+  citations: BackendCitation[];
+}
+
+export interface StreamCallbacks {
+  onDelta: (delta: string) => void;
+  onDone?: (payload: ChatResponse) => void;
+}
+
+export async function fetchConversations(
+  offset = 0,
+  limit = 50,
+): Promise<{ items: BackendConversation[]; total: number }> {
+  return apiRequest<{ items: BackendConversation[]; total: number }>(
+    `/conversations?offset=${offset}&limit=${limit}`,
+  );
+}
+
+export async function fetchConversation(id: string): Promise<BackendConversation> {
+  return apiRequest<BackendConversation>(`/conversations/${encodeURIComponent(id)}`);
+}
+
+export async function createConversation(
+  title = 'New conversation',
+  model = '',
+): Promise<BackendConversation> {
+  return apiRequest<BackendConversation>('/conversations', {
+    method: 'POST',
+    body: { title, model },
+  });
+}
+
+export async function updateConversation(
+  id: string,
+  patch: { title?: string; pinned?: boolean; model?: string },
+): Promise<BackendConversation> {
+  return apiRequest<BackendConversation>(`/conversations/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: patch,
+  });
+}
+
+export async function deleteConversation(id: string): Promise<void> {
+  await apiRequest<void>(`/conversations/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function sendChatMessage(
+  conversationId: string,
+  message: string,
+  model?: string,
+  signal?: AbortSignal,
+): Promise<ChatResponse> {
+  return apiRequest<ChatResponse>('/chat', {
+    method: 'POST',
+    body: {
+      conversation_id: conversationId,
+      message,
+      model: model ?? '',
+    },
+    signal,
+    timeoutMs: 120_000,
+  });
+}
+
+async function readChatSseStream(
+  response: Response,
+  fallbackModel: string | undefined,
+  callbacks: StreamCallbacks,
+): Promise<ChatResponse> {
+  if (!response.body) {
+    throw new Error('Streaming response body unavailable');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let fullContent = '';
+  let finalPayload: ChatResponse | null = null;
+
+  const processEventBlock = (block: string) => {
+    const dataLines = block
+      .split('\n')
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).trim());
+
+    if (dataLines.length === 0) {
+      return;
+    }
+
+    const parsed = JSON.parse(dataLines.join('\n')) as {
+      type: string;
+      content?: string;
+      detail?: string;
+      message_id?: string;
+      model?: string;
+      usage?: { input_tokens: number; output_tokens: number };
+      citations?: BackendCitation[];
+    };
+
+    if (parsed.type === 'delta' && parsed.content) {
+      fullContent += parsed.content;
+      callbacks.onDelta(parsed.content);
+    } else if (parsed.type === 'error') {
+      throw new Error(parsed.detail || 'Chat stream failed');
+    } else if (parsed.type === 'done') {
+      finalPayload = {
+        message_id: parsed.message_id || `assistant-${Date.now()}`,
+        role: 'assistant',
+        content: parsed.content ?? fullContent,
+        model: parsed.model ?? fallbackModel ?? '',
+        usage: parsed.usage ?? { input_tokens: 0, output_tokens: 0 },
+        citations: parsed.citations ?? [],
+      };
+      callbacks.onDone?.(finalPayload);
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+
+    buffer += decoder.decode(value, { stream: true });
+    const events = buffer.split('\n\n');
+    buffer = events.pop() ?? '';
+
+    for (const block of events) {
+      processEventBlock(block);
+    }
+  }
+
+  if (buffer.trim()) {
+    processEventBlock(buffer);
+  }
+
+  if (finalPayload) {
+    return finalPayload;
+  }
+
+  return {
+    message_id: `assistant-${Date.now()}`,
+    role: 'assistant',
+    content: fullContent,
+    model: fallbackModel ?? '',
+    usage: { input_tokens: 0, output_tokens: 0 },
+    citations: [],
+  };
+}
+
+export async function streamChatMessage(
+  conversationId: string,
+  message: string,
+  model: string | undefined,
+  callbacks: StreamCallbacks,
+  signal?: AbortSignal,
+): Promise<ChatResponse> {
+  const response = await apiStreamRequest('/chat/stream', {
+    method: 'POST',
+    body: {
+      conversation_id: conversationId,
+      message,
+      model: model ?? '',
+    },
+    signal,
+  });
+  return readChatSseStream(response, model, callbacks);
+}
+
+export async function streamRegenerateChatMessage(
+  conversationId: string,
+  model: string | undefined,
+  callbacks: StreamCallbacks,
+  signal?: AbortSignal,
+): Promise<ChatResponse> {
+  const response = await apiStreamRequest('/chat/regenerate/stream', {
+    method: 'POST',
+    body: {
+      conversation_id: conversationId,
+      model: model ?? '',
+    },
+    signal,
+  });
+  return readChatSseStream(response, model, callbacks);
+}

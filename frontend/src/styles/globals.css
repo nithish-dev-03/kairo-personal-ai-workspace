@@ -1,0 +1,119 @@
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: #111315;
+  --sidebar: #15191A;
+  --surface: #191D1F;
+  --surface-elevated: #202628;
+  --surface-hover: #272E2C;
+  --surface-lowest: #0C0E10;
+
+  --foreground: #F1F3EF;
+  --secondary-foreground: #A1AAA5;
+  --muted-foreground: #727D77;
+
+  --border: #303937;
+  --border-subtle: #252D29;
+
+  --primary: #9CC7AE;
+  --primary-hover: #B1D5BF;
+  --primary-muted: #293B32;
+
+  --success: #80B89A;
+  --warning: #D9AD70;
+  --destructive: #D98585;
+  --info: #9AAEB1;
+
+  --radius: 0.625rem;
+}
+
+@layer base {
+  * {
+    @apply border-border-subtle;
+  }
+
+  html,
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: 'Geist Variable', 'Geist', system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overscroll-behavior: none;
+  }
+
+  /* Custom subtle dark scrollbar */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #252D29;
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #303937;
+  }
+
+  /* Accessible focus ring matching Kairo sage precision */
+  :focus-visible {
+    outline: 1.5px solid var(--primary);
+    outline-offset: 2px;
+  }
+}
+
+/* Reduced motion preference support */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Dot grid pattern used in Auth showcase and Workflow/Memory canvases */
+.kairo-dot-grid {
+  background-image: radial-gradient(rgba(156, 199, 174, 0.16) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* React Flow custom Kairo theme overrides */
+.react-flow__controls {
+  background: var(--surface-elevated) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 10px !important;
+  overflow: hidden;
+  box-shadow: none !important;
+}
+
+.react-flow__controls-button {
+  background: var(--surface-elevated) !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
+  fill: var(--secondary-foreground) !important;
+  color: var(--secondary-foreground) !important;
+}
+
+.react-flow__controls-button:hover {
+  background: var(--surface-hover) !important;
+  fill: var(--foreground) !important;
+}
+
+.react-flow__minimap {
+  background: var(--sidebar) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 10px !important;
+}

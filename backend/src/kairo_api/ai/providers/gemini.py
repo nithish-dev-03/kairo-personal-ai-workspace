@@ -1,0 +1,184 @@
+import logging
+from collections.abc import Iterator
+
+from google import genai
+from google.genai import types
+from langchain_google_genai import ChatGoogleGenerativeAI
+
+from kairo_api.ai.providers.base import GeneratedMessage, StreamChunk
+from kairo_api.config import get_settings
+from kairo_api.errors import AppError
+
+logger = logging.getLogger("kairo_api.ai.gemini")
+
+
+def unpack_content(content: object) -> str:
+    """
+    Extract plain text from LangChain/Gemini message content.
+
+    Gemini models may return either a plain string or a list of structured
+    blocks such as [{'type': 'text', 'text': '...', 'extras': {...}}].
+    """
+    if content is None:
+        return ""
+
+    if isinstance(content, str):
+        return content
+
+    if isinstance(content, dict):
+        if content.get("type", "text") == "text" and isinstance(content.get("text"), str):
+            return content["text"]
+        return ""
+
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict):
+                block_type = item.get("type", "text")
+                text = item.get("text")
+                if block_type == "text" and isinstance(text, str):
+                    parts.append(text)
+        return "".join(parts)
+
+    return str(content)
+
+
+def _map_provider_exception(exc: Exception) -> AppError:
+    text = str(exc).lower()
+    if "api_key" in text or "api key" in text or "401" in text or "403" in text or "permission" in text:
+        return AppError(
+            code="INVALID_PROVIDER_KEY",
+            message="Google rejected the configured Gemini API key",
+            status_code=400,
+        )
+    if "timeout" in text or "timed out" in text or "deadline" in text:
+        return AppError(
+            code="GEMINI_TIMEOUT",
+            message="Gemini request timed out. Please try again.",
+            status_code=504,
+        )
+    if "429" in text or "quota" in text or "rate" in text:
+        return AppError(
+            code="GEMINI_RATE_LIMITED",
+            message="Gemini rate limit or quota reached. Please wait and retry.",
+            status_code=429,
+        )
+    return AppError(
+        code="GEMINI_UPSTREAM_ERROR",
+        message="Unable to generate a response from Gemini right now",
+        status_code=502,
+    )
+
+
+class GeminiChatProvider:
+    def __init__(self, api_key: str):
+        if not api_key:
+            raise AppError(
+                code="PROVIDER_NOT_CONFIGURED",
+                message="Gemini API key is not configured",
+                status_code=400,
+            )
+        self.api_key = api_key
+
+    def _build_client(self, model: str) -> ChatGoogleGenerativeAI:
+        settings = get_settings()
+        return ChatGoogleGenerativeAI(
+            model=model,
+            google_api_key=self.api_key,
+            temperature=0.2,
+            timeout=settings.gemini_request_timeout_seconds,
+            max_retries=0,
+        )
+
+    def stream(
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, str]],
+    ) -> Iterator[StreamChunk]:
+        chat_model = self._build_client(model)
+        try:
+            for chunk in chat_model.stream(messages):
+                delta = unpack_content(getattr(chunk, "content", None))
+                usage = getattr(chunk, "usage_metadata", None) or {}
+                input_tokens = int(usage.get("input_tokens", 0) or 0)
+                output_tokens = int(usage.get("output_tokens", 0) or 0)
+                if delta or input_tokens or output_tokens:
+                    yield StreamChunk(
+                        delta=delta,
+                        model=model,
+                        input_tokens=input_tokens,
+                        output_tokens=output_tokens,
+                    )
+        except AppError:
+            raise
+        except Exception as exc:
+            logger.warning("Gemini stream error", extra={"code": "GEMINI_STREAM_ERROR"})
+            raise _map_provider_exception(exc) from exc
+
+    def generate(
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, str]],
+    ) -> GeneratedMessage:
+        parts: list[str] = []
+        input_tokens = 0
+        output_tokens = 0
+
+        for chunk in self.stream(model=model, messages=messages):
+            if chunk.delta:
+                parts.append(chunk.delta)
+            if chunk.input_tokens:
+                input_tokens = chunk.input_tokens
+            if chunk.output_tokens:
+                output_tokens = chunk.output_tokens
+
+        return GeneratedMessage(
+            content="".join(parts),
+            model=model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+        )
+
+    def transcribe_audio(
+        self,
+        *,
+        audio_bytes: bytes,
+        mime_type: str,
+        model: str,
+        language: str = "en-US",
+    ) -> str:
+        if not audio_bytes:
+            return ""
+        settings = get_settings()
+        timeout_ms = int(settings.gemini_request_timeout_seconds * 1000)
+        client = genai.Client(
+            api_key=self.api_key,
+            http_options=types.HttpOptions(timeout=timeout_ms),
+        )
+        base_mime = mime_type.split(";", 1)[0].strip().lower() or "audio/webm"
+        prompt = (
+            f"Transcribe only clearly audible human speech in this audio (expected language: {language}). "
+            "Output ONLY the exact spoken words as plain text with no commentary or timestamps. "
+            "If the audio contains only silence, background noise, or no intelligible speech, output exactly [SILENCE]."
+        )
+        try:
+            response = client.models.generate_content(
+                model=model,
+                contents=[
+                    prompt,
+                    types.Part.from_bytes(data=audio_bytes, mime_type=base_mime),
+                ],
+            )
+        except AppError:
+            raise
+        except Exception as exc:
+            logger.warning("Gemini audio transcription error", extra={"code": "GEMINI_AUDIO_ERROR"})
+            raise _map_provider_exception(exc) from exc
+        text = (response.text or "").strip()
+        if not text or text.upper() == "[SILENCE]":
+            return ""
+        return text

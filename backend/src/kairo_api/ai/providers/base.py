@@ -1,0 +1,50 @@
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Protocol
+
+
+@dataclass(slots=True)
+class GeneratedMessage:
+    content: str
+    model: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+@dataclass(slots=True)
+class StreamChunk:
+    delta: str
+    model: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+class ChatProvider(Protocol):
+    def generate(
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, str]],
+    ) -> GeneratedMessage:
+        """Generate a complete assistant response."""
+        ...
+
+    def stream(
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, str]],
+    ) -> Iterator[StreamChunk]:
+        """Stream assistant response chunks."""
+        ...
+
+    def transcribe_audio(
+        self,
+        *,
+        audio_bytes: bytes,
+        mime_type: str,
+        model: str,
+        language: str = "en-US",
+    ) -> str:
+        """Transcribe spoken audio bytes into plain text."""
+        ...
