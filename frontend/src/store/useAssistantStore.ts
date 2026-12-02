@@ -413,6 +413,33 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
         isStreaming: false,
         streamAbortController: null,
       }));
+
+      // Honor Settings -> Autonomous Memory Extraction when user shares personal facts/preferences
+      const ws = useWorkspaceStore.getState();
+      if (
+        ws.workspaceBootstrapped &&
+        ws.preferences.autoExtractMemories &&
+        ws.provider.status === 'connected' &&
+        text.length >= 20 &&
+        /\b(i am|i'm|my name|i live|i prefer|i like|remember|always use|never use|my role|i work)\b/i.test(
+          text,
+        )
+      ) {
+        const lastAssistant = updatedConversation.messages
+          .slice()
+          .reverse()
+          .find((m) => m.role === 'assistant');
+        const transcript = lastAssistant
+          ? `user: ${messageText}\nassistant: ${lastAssistant.content}`
+          : `user: ${messageText}`;
+        void ws
+          .extractMemories({
+            text: transcript,
+            source: `Auto: ${updatedConversation.title.slice(0, 48)}`,
+            model: updatedConversation.model,
+          })
+          .catch(() => {});
+      }
     } catch (error) {
       set((state) => ({
         isStreaming: false,

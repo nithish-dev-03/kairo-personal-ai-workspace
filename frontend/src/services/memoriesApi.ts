@@ -35,6 +35,24 @@ export interface CreateMemoryPayload {
 
 export type UpdateMemoryPayload = Partial<CreateMemoryPayload>;
 
+export interface ExtractMemoriesPayload {
+  text?: string;
+  conversation_id?: string;
+  model?: string;
+  source?: string;
+}
+
+export interface ExtractMemoriesResponse {
+  created: BackendMemory[];
+  skipped_duplicates: number;
+  model: string;
+}
+
+export interface ReindexMemoriesResponse {
+  reindexed: number;
+  total: number;
+}
+
 export async function fetchMemories(
   offset = 0,
   limit = 100,
@@ -51,6 +69,32 @@ export async function searchMemories(
   return apiRequest<BackendMemorySearchResult[]>(
     `/memories/search?q=${encodeURIComponent(query)}&limit=${limit}`,
   );
+}
+
+export async function fetchRelatedMemories(
+  id: string,
+  limit = 5,
+): Promise<BackendMemorySearchResult[]> {
+  return apiRequest<BackendMemorySearchResult[]>(
+    `/memories/${encodeURIComponent(id)}/related?limit=${limit}`,
+  );
+}
+
+export async function extractMemories(
+  payload: ExtractMemoriesPayload,
+): Promise<ExtractMemoriesResponse> {
+  return apiRequest<ExtractMemoriesResponse>('/memories/extract', {
+    method: 'POST',
+    body: payload,
+    timeoutMs: 90_000,
+  });
+}
+
+export async function reindexMemories(force = false): Promise<ReindexMemoriesResponse> {
+  return apiRequest<ReindexMemoriesResponse>(`/memories/reindex?force=${force}`, {
+    method: 'POST',
+    timeoutMs: 90_000,
+  });
 }
 
 export async function createMemory(payload: CreateMemoryPayload): Promise<BackendMemory> {

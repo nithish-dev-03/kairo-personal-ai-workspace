@@ -174,6 +174,24 @@ class MemorySearchResult(APIModel):
     score: float
 
 
+class MemoryExtractRequest(APIModel):
+    text: str | None = Field(default=None, max_length=30_000)
+    conversation_id: str | None = None
+    model: str = ""
+    source: str = Field(default="AI Extraction", min_length=1, max_length=120)
+
+
+class MemoryExtractResponse(APIModel):
+    created: list[MemoryResponse] = Field(default_factory=list)
+    skipped_duplicates: int = 0
+    model: str = ""
+
+
+class MemoryReindexResponse(APIModel):
+    reindexed: int
+    total: int
+
+
 # --- Conversations & Chat ---
 
 

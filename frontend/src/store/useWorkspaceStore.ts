@@ -16,7 +16,10 @@ import {
 import {
   createMemory,
   deleteMemory,
+  extractMemories as extractMemoriesApi,
   fetchMemories,
+  fetchRelatedMemories,
+  reindexMemories as reindexMemoriesApi,
   searchMemories as searchMemoriesApi,
   updateMemory,
   type BackendMemory,
@@ -394,9 +397,18 @@ interface WorkspaceState {
   // Memories
   memories: MemoryRecord[];
   memoriesLoading: boolean;
+  memoriesLoaded: boolean;
   memoriesError: string | null;
   loadMemories: () => Promise<void>;
   searchMemories: (query: string) => Promise<Array<{ memory: MemoryRecord; score: number }>>;
+  getRelatedMemories: (id: string) => Promise<Array<{ memory: MemoryRecord; score: number }>>;
+  extractMemories: (input: {
+    text?: string;
+    conversationId?: string;
+    model?: string;
+    source?: string;
+  }) => Promise<{ created: MemoryRecord[]; skippedDuplicates: number; model: string }>;
+  reindexMemories: (force?: boolean) => Promise<{ reindexed: number; total: number }>;
   addMemory: (input: {
     category: MemoryRecord['category'];
     content: string;
@@ -404,6 +416,7 @@ interface WorkspaceState {
     importance: number;
     decayCurve: MemoryRecord['decayCurve'];
     source?: string;
+    sourceSnippet?: string;
     relatedEntities?: string[];
   }) => Promise<MemoryRecord>;
   updateMemory: (id: string, patch: Partial<MemoryRecord>) => Promise<void>;
@@ -525,6 +538,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       tasksError: null,
       memories: [],
       memoriesLoading: false,
+      memoriesLoaded: false,
       memoriesError: null,
       collections: [],
       documents: [],
@@ -888,16 +902,22 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   memories: [],
   memoriesLoading: false,
+  memoriesLoaded: false,
   memoriesError: null,
 
   loadMemories: async () => {
     set({ memoriesLoading: true, memoriesError: null });
     try {
       const page = await fetchMemories(0, 100);
-      set({ memories: page.items.map(mapMemory), memoriesLoading: false });
+      set({
+        memories: page.items.map(mapMemory),
+        memoriesLoading: false,
+        memoriesLoaded: true,
+      });
     } catch (err) {
       set({
         memoriesLoading: false,
+        memoriesLoaded: true,
         memoriesError: err instanceof Error ? err.message : 'Failed to load memories',
       });
     }
@@ -911,12 +931,52 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     }));
   },
 
+  getRelatedMemories: async (id) => {
+    const hits = await fetchRelatedMemories(id, 4);
+    return hits.map((hit) => ({
+      memory: mapMemory(hit.memory),
+      score: hit.score,
+    }));
+  },
+
+  extractMemories: async (input) => {
+    const chosenModel =
+      input.model ||
+      get().getSectionModel('assistant') ||
+      get().provider.selectedModel ||
+      '';
+    const res = await extractMemoriesApi({
+      text: input.text,
+      conversation_id: input.conversationId,
+      model: chosenModel,
+      source: input.source,
+    });
+    const created = res.created.map(mapMemory);
+    if (created.length > 0) {
+      set((s) => ({
+        memories: [...created, ...s.memories],
+      }));
+    }
+    return {
+      created,
+      skippedDuplicates: res.skipped_duplicates,
+      model: res.model,
+    };
+  },
+
+  reindexMemories: async (force = false) => {
+    const res = await reindexMemoriesApi(force);
+    await get().loadMemories();
+    return res;
+  },
+
   addMemory: async (input) => {
     const created = await createMemory({
       category: input.category,
       content: input.content,
       source: input.source ?? 'Manual Entry',
-      source_snippet: `Manually committed by user: "${input.content}"`,
+      source_snippet:
+        input.sourceSnippet ?? `Manually committed by user: "${input.content}"`,
       confidence: input.confidence,
       importance: input.importance,
       decay_curve: input.decayCurve,
