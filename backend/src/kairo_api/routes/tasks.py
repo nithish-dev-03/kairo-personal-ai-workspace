@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
@@ -24,8 +24,19 @@ def get_tasks(
     service: TaskServiceDependency,
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
+    status_filter: Literal["today", "upcoming", "in_progress", "completed"] | None = Query(
+        default=None, alias="status"
+    ),
+    priority: Literal["high", "medium", "low"] | None = Query(default=None),
+    q: str | None = Query(default=None),
 ) -> Page:
-    items, total = service.list(offset, limit)
+    items, total = service.list(
+        offset,
+        limit,
+        status=status_filter,
+        priority=priority,
+        q=q,
+    )
     return Page(items=[TaskResponse.model_validate(item) for item in items], total=total)
 
 

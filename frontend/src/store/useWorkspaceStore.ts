@@ -377,10 +377,17 @@ interface WorkspaceState {
   // Tasks
   tasks: TaskItem[];
   tasksLoading: boolean;
+  tasksLoaded: boolean;
   tasksError: string | null;
   loadTasks: () => Promise<void>;
   addTask: (input: Omit<TaskItem, 'id'>) => Promise<TaskItem>;
-  updateTask: (id: string, patch: Partial<TaskItem>) => Promise<void>;
+  updateTask: (
+    id: string,
+    patch: Partial<Omit<TaskItem, 'description' | 'reminder'>> & {
+      description?: string | null;
+      reminder?: string | null;
+    },
+  ) => Promise<void>;
   toggleTaskStatus: (id: string) => Promise<void>;
   deleteTask: (id: string) => Promise<void>;
 
@@ -514,6 +521,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       providerError: null,
       tasks: [],
       tasksLoading: false,
+      tasksLoaded: false,
       tasksError: null,
       memories: [],
       memoriesLoading: false,
@@ -812,16 +820,18 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   tasks: [],
   tasksLoading: false,
+  tasksLoaded: false,
   tasksError: null,
 
   loadTasks: async () => {
     set({ tasksLoading: true, tasksError: null });
     try {
       const page = await fetchTasks(0, 100);
-      set({ tasks: page.items.map(mapTask), tasksLoading: false });
+      set({ tasks: page.items.map(mapTask), tasksLoading: false, tasksLoaded: true });
     } catch (err) {
       set({
         tasksLoading: false,
+        tasksLoaded: true,
         tasksError: err instanceof Error ? err.message : 'Failed to load tasks',
       });
     }
@@ -830,12 +840,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   addTask: async (input) => {
     const created = await createTask({
       title: input.title,
-      description: input.description,
+      description: input.description || null,
       status: input.status,
       priority: input.priority,
       due_date: input.dueDate || null,
       due_time_label: input.dueTimeLabel,
-      reminder: input.reminder,
+      reminder: input.reminder || null,
       tags: input.tags,
     });
     const mapped = mapTask(created);
@@ -846,12 +856,12 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   updateTask: async (id, patch) => {
     const updated = await updateTask(id, {
       title: patch.title,
-      description: patch.description,
+      description: patch.description !== undefined ? patch.description || null : undefined,
       status: patch.status,
       priority: patch.priority,
       due_date: patch.dueDate !== undefined ? patch.dueDate || null : undefined,
       due_time_label: patch.dueTimeLabel,
-      reminder: patch.reminder,
+      reminder: patch.reminder !== undefined ? patch.reminder || null : undefined,
       tags: patch.tags,
     });
     const mapped = mapTask(updated);
@@ -863,7 +873,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   toggleTaskStatus: async (id) => {
     const current = get().tasks.find((t) => t.id === id);
     if (!current) return;
-    const nextStatus = current.status === 'completed' ? 'today' : 'completed';
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const reopenedStatus =
+      current.dueDate && current.dueDate > todayIso ? 'upcoming' : 'today';
+    const nextStatus = current.status === 'completed' ? reopenedStatus : 'completed';
     await get().updateTask(id, { status: nextStatus });
   },
 
