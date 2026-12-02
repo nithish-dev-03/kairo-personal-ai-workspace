@@ -199,4 +199,139 @@ describe('MemoryPage Engine, Synapse Explorer & AI Extraction', () => {
     );
     expect(await screen.findByText('89% vector match')).toBeInTheDocument();
   }, 15_000);
+
+  it('previews and applies AI memory consolidation from MemoryPage', async () => {
+    const user = userEvent.setup();
+    let dbMemories: BackendMemory[] = [
+      {
+        id: 'mem-1',
+        category: 'preferences',
+        content: 'User prefers FastAPI backend APIs.',
+        source: 'Chat',
+        source_snippet: 'Prefers FastAPI',
+        confidence: 90,
+        importance: 82,
+        decay_curve: 'logarithmic',
+        related_entities: ['FastAPI'],
+        embedding_model: 'gemini-embedding-001',
+        has_embedding: true,
+        created_at: '2026-12-02T05:00:00Z',
+        updated_at: '2026-12-02T05:00:00Z',
+      },
+      {
+        id: 'mem-2',
+        category: 'semantic',
+        content: 'User builds Python FastAPI backend services.',
+        source: 'Manual Entry',
+        source_snippet: 'Builds FastAPI',
+        confidence: 93,
+        importance: 85,
+        decay_curve: 'persistent',
+        related_entities: ['FastAPI', 'Python'],
+        embedding_model: 'gemini-embedding-001',
+        has_embedding: true,
+        created_at: '2026-12-02T05:01:00Z',
+        updated_at: '2026-12-02T05:01:00Z',
+      },
+    ];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+
+      if (url.includes('/memories/consolidate') && method === 'POST') {
+        const body = JSON.parse(String(init?.body)) as { dry_run?: boolean };
+        const mergedRecord: BackendMemory = {
+          id: 'mem-merged',
+          category: 'preferences',
+          content: 'User prefers building Python FastAPI backend APIs and services.',
+          source: 'AI Consolidation',
+          source_snippet: 'Consolidated from 2 memories',
+          confidence: 95,
+          importance: 88,
+          decay_curve: 'persistent',
+          related_entities: ['FastAPI', 'Python'],
+          embedding_model: 'gemini-embedding-001',
+          has_embedding: true,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        };
+        if (!body.dry_run) {
+          dbMemories = [mergedRecord];
+        }
+        return new Response(
+          JSON.stringify({
+            dry_run: Boolean(body.dry_run),
+            merged_groups: [
+              {
+                source_ids: ['mem-1', 'mem-2'],
+                source_contents: [
+                  'User prefers FastAPI backend APIs.',
+                  'User builds Python FastAPI backend services.',
+                ],
+                merged_content: mergedRecord.content,
+                category: 'preferences',
+                decay_curve: 'persistent',
+                confidence: 95,
+                importance: 88,
+                related_entities: ['FastAPI', 'Python'],
+                similarity_score: 0.86,
+              },
+            ],
+            promoted: [],
+            pruned_ids: [],
+            created_memories: body.dry_run ? [] : [mergedRecord],
+            removed_count: 2,
+            total_before: 2,
+            total_after: 1,
+            model: 'gemini-2.5-flash',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (url.includes('/memories/mem-1/related') || url.includes('/memories/mem-merged/related')) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+
+      if (url.includes('/memories?') && method === 'GET') {
+        return new Response(JSON.stringify({ items: dbMemories, total: dbMemories.length }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+
+      return new Response('{}', { status: 200 });
+    });
+
+    render(
+      <TooltipProvider>
+        <MemoryRouter>
+          <MemoryPage />
+        </MemoryRouter>
+      </TooltipProvider>,
+    );
+
+    expect(await screen.findByText('User prefers FastAPI backend APIs.')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /consolidate/i }));
+    await user.click(screen.getByRole('button', { name: /preview plan/i }));
+
+    expect(
+      await screen.findByText('User prefers building Python FastAPI backend APIs and services.'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('2 → 1 records')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /apply consolidation/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('User prefers building Python FastAPI backend APIs and services.'),
+      ).toBeInTheDocument();
+      expect(screen.queryByText('User prefers FastAPI backend APIs.')).not.toBeInTheDocument();
+    });
+  }, 15_000);
 });

@@ -192,6 +192,47 @@ class MemoryReindexResponse(APIModel):
     total: int
 
 
+class MemoryConsolidateRequest(APIModel):
+    dry_run: bool = False
+    similarity_threshold: float = Field(default=0.78, ge=0.5, le=0.98)
+    promote_working: bool = True
+    prune_decayed: bool = False
+    min_retention_score: float = Field(default=20.0, ge=0.0, le=95.0)
+    model: str = ""
+
+
+class ConsolidationMergePreview(APIModel):
+    source_ids: list[str]
+    source_contents: list[str]
+    merged_content: str
+    category: Literal["semantic", "episodic", "procedural", "preferences", "working"]
+    decay_curve: Literal["persistent", "logarithmic", "exponential"]
+    confidence: int
+    importance: int
+    related_entities: list[str]
+    similarity_score: float
+
+
+class ConsolidationPromotionPreview(APIModel):
+    memory_id: str
+    content: str
+    from_category: Literal["semantic", "episodic", "procedural", "preferences", "working"]
+    to_category: Literal["semantic", "episodic", "procedural", "preferences", "working"]
+    to_decay_curve: Literal["persistent", "logarithmic", "exponential"]
+
+
+class MemoryConsolidateResponse(APIModel):
+    dry_run: bool
+    merged_groups: list[ConsolidationMergePreview] = Field(default_factory=list)
+    promoted: list[ConsolidationPromotionPreview] = Field(default_factory=list)
+    pruned_ids: list[str] = Field(default_factory=list)
+    created_memories: list[MemoryResponse] = Field(default_factory=list)
+    removed_count: int = 0
+    total_before: int = 0
+    total_after: int = 0
+    model: str = ""
+
+
 # --- Conversations & Chat ---
 
 

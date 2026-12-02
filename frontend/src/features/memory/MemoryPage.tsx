@@ -5,6 +5,7 @@ import {
   Database,
   Edit3,
   HardDrive,
+  Layers,
   Loader2,
   Network,
   Plus,
@@ -37,8 +38,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
 import { Slider } from '@/components/ui/slider';
+import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
+import type { ConsolidateMemoriesResponse } from '@/services/memoriesApi';
 import { useAssistantStore } from '@/store/useAssistantStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import type { DecayCurve, MemoryCategory, MemoryRecord } from '@/types';
@@ -83,6 +86,7 @@ export function MemoryPage() {
   const getRelatedMemories = useWorkspaceStore((s) => s.getRelatedMemories);
   const extractMemories = useWorkspaceStore((s) => s.extractMemories);
   const reindexMemories = useWorkspaceStore((s) => s.reindexMemories);
+  const consolidateMemories = useWorkspaceStore((s) => s.consolidateMemories);
   const addMemory = useWorkspaceStore((s) => s.addMemory);
   const updateMemory = useWorkspaceStore((s) => s.updateMemory);
   const deleteMemory = useWorkspaceStore((s) => s.deleteMemory);
@@ -133,6 +137,15 @@ export function MemoryPage() {
   const [extractText, setExtractText] = useState('');
   const [extractConvId, setExtractConvId] = useState('');
   const [extracting, setExtracting] = useState(false);
+
+  // Memory Consolidation Modal State
+  const [consolidateOpen, setConsolidateOpen] = useState(false);
+  const [similarityThreshold, setSimilarityThreshold] = useState(78);
+  const [promoteWorking, setPromoteWorking] = useState(true);
+  const [pruneDecayed, setPruneDecayed] = useState(false);
+  const [consolidating, setConsolidating] = useState(false);
+  const [consolidationPlan, setConsolidationPlan] =
+    useState<ConsolidateMemoriesResponse | null>(null);
 
   // Inspector local slider value so dragging doesn't spam PATCH requests
   const [draftImportance, setDraftImportance] = useState<number | null>(null);
@@ -447,6 +460,42 @@ export function MemoryPage() {
     }
   }
 
+  async function handleRunConsolidation(dryRun: boolean) {
+    if (consolidating) return;
+    setConsolidating(true);
+    try {
+      const result = await consolidateMemories({
+        dryRun,
+        similarityThreshold: similarityThreshold / 100,
+        promoteWorking,
+        pruneDecayed,
+      });
+      setConsolidationPlan(result);
+
+      if (!dryRun) {
+        if (result.created_memories[0]) {
+          setSelectedId(result.created_memories[0].id);
+        }
+        const actionsCount =
+          result.merged_groups.length + result.promoted.length + result.pruned_ids.length;
+        if (actionsCount === 0) {
+          toast.info('Your memory graph is already consolidated');
+        } else {
+          toast.success(
+            `Consolidated ${result.merged_groups.length} cluster(s), promoted ${result.promoted.length}, pruned ${result.pruned_ids.length}`,
+          );
+        }
+        setConsolidateOpen(false);
+      }
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : 'Unable to run memory consolidation',
+      );
+    } finally {
+      setConsolidating(false);
+    }
+  }
+
   async function handleSyncVectors() {
     if (reindexing) return;
     setReindexing(true);
@@ -499,6 +548,18 @@ export function MemoryPage() {
             <Button variant="secondary" size="sm" onClick={openExtractModal}>
               <Wand2 className="h-3.5 w-3.5 text-primary" />
               <span>Extract with AI</span>
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={memories.length === 0}
+              onClick={() => {
+                setConsolidationPlan(null);
+                setConsolidateOpen(true);
+              }}
+            >
+              <Layers className="h-3.5 w-3.5 text-info" />
+              <span>Consolidate</span>
             </Button>
             <Button size="sm" onClick={openCreateModal}>
               <Plus className="h-4 w-4" />
@@ -1251,6 +1312,172 @@ export function MemoryPage() {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Memory Consolidation Modal */}
+      <Dialog open={consolidateOpen} onOpenChange={setConsolidateOpen}>
+        <DialogContent className="max-w-2xl max-h-[88vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>AI Memory Consolidation</DialogTitle>
+            <DialogDescription>
+              Cluster overlapping memories with {assistantModel || provider.selectedModel || 'Gemini AI'}, promote durable working traces, and optionally prune decayed entries.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-1">
+            <div className="space-y-2 rounded-lg border border-border-subtle bg-surface p-3">
+              <div className="flex items-center justify-between text-xs">
+                <Label>Semantic Merge Threshold</Label>
+                <span className="font-mono text-primary">{similarityThreshold}%</span>
+              </div>
+              <Slider
+                value={[similarityThreshold]}
+                min={60}
+                max={95}
+                step={1}
+                onValueChange={([v]) => setSimilarityThreshold(v ?? 78)}
+              />
+              <p className="text-[11px] text-muted-foreground">
+                Lower thresholds merge loosely related memories; higher values merge near-duplicates only.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface p-3">
+                <div className="pr-2">
+                  <p className="text-xs font-medium text-foreground">
+                    Promote Working &amp; Episodic
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Elevate high-importance traces (&ge;75%) to semantic memory
+                  </p>
+                </div>
+                <Switch
+                  aria-label="Promote working memories"
+                  checked={promoteWorking}
+                  onCheckedChange={setPromoteWorking}
+                />
+              </div>
+
+              <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface p-3">
+                <div className="pr-2">
+                  <p className="text-xs font-medium text-foreground">
+                    Prune Decayed Traces
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Remove low-retention decaying records (&lt;20% weight)
+                  </p>
+                </div>
+                <Switch
+                  aria-label="Prune decayed traces"
+                  checked={pruneDecayed}
+                  onCheckedChange={setPruneDecayed}
+                />
+              </div>
+            </div>
+
+            {consolidationPlan && (
+              <div className="space-y-3 rounded-xl border border-primary/30 bg-surface-lowest p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-foreground">
+                    Consolidation Plan Preview
+                  </span>
+                  <span className="font-mono text-[11px] text-primary">
+                    {consolidationPlan.total_before} → {consolidationPlan.total_after} records
+                  </span>
+                </div>
+
+                {consolidationPlan.merged_groups.length === 0 &&
+                consolidationPlan.promoted.length === 0 &&
+                consolidationPlan.pruned_ids.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    No overlapping clusters, promotions, or decayed items found under the current settings.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
+                    {consolidationPlan.merged_groups.map((grp, idx) => (
+                      <div
+                        key={`merge-${idx}`}
+                        className="rounded-lg border border-border-subtle bg-surface p-3 space-y-2"
+                      >
+                        <div className="flex items-center justify-between text-[11px]">
+                          <Badge variant="default" className="capitalize">
+                            Merge {grp.source_ids.length} → {grp.category}
+                          </Badge>
+                          <span className="font-mono text-primary">
+                            {Math.round(grp.similarity_score * 100)}% overlap
+                          </span>
+                        </div>
+                        <ul className="space-y-1 text-[11px] text-muted-foreground list-disc pl-4">
+                          {grp.source_contents.map((src, sIdx) => (
+                            <li key={sIdx}>{src}</li>
+                          ))}
+                        </ul>
+                        <div className="rounded-md border border-primary/25 bg-primary-muted/25 p-2 text-xs text-foreground">
+                          <span className="font-mono text-[10px] uppercase text-primary block mb-0.5">
+                            Synthesized Canonical Memory
+                          </span>
+                          {grp.merged_content}
+                        </div>
+                      </div>
+                    ))}
+
+                    {consolidationPlan.promoted.map((item) => (
+                      <div
+                        key={item.memory_id}
+                        className="rounded-lg border border-border-subtle bg-surface p-2.5 text-xs space-y-1"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono text-[10px] uppercase text-info">
+                            Promote: {item.from_category} → {item.to_category} ({item.to_decay_curve})
+                          </span>
+                        </div>
+                        <p className="text-foreground">{item.content}</p>
+                      </div>
+                    ))}
+
+                    {consolidationPlan.pruned_ids.length > 0 && (
+                      <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                        {consolidationPlan.pruned_ids.length} decayed low-retention record(s) marked for pruning.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setConsolidateOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={consolidating}
+              onClick={() => void handleRunConsolidation(true)}
+            >
+              {consolidating ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              <span>Preview Plan</span>
+            </Button>
+            <Button
+              type="button"
+              disabled={consolidating}
+              onClick={() => void handleRunConsolidation(false)}
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span>Apply Consolidation</span>
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

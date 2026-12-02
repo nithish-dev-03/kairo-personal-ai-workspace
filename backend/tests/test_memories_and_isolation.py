@@ -195,3 +195,112 @@ def test_ai_memory_extraction_related_links_reindex_and_filters(client: TestClie
     assert filtered.status_code == 200
     assert filtered.json()["total"] >= 1
 
+
+def test_memory_consolidation_dry_run_merge_promote_and_prune(client: TestClient) -> None:
+    alice = register_and_login(client, email="alice-consolidate@example.com")
+
+    # 1 & 2: Overlapping preference memories to merge
+    m1 = client.post(
+        "/api/v1/memories",
+        headers=auth_headers(alice["access_token"]),
+        json={
+            "category": "preferences",
+            "content": "User prefers FastAPI Python backend framework",
+            "confidence": 88,
+            "importance": 82,
+            "decay_curve": "logarithmic",
+            "related_entities": ["FastAPI", "Python"],
+        },
+    )
+    m2 = client.post(
+        "/api/v1/memories",
+        headers=auth_headers(alice["access_token"]),
+        json={
+            "category": "semantic",
+            "content": "User prefers FastAPI Python backend API framework",
+            "confidence": 92,
+            "importance": 85,
+            "decay_curve": "persistent",
+            "related_entities": ["FastAPI", "Python"],
+        },
+    )
+    assert m1.status_code == 201 and m2.status_code == 201
+
+    # 3: High-importance working memory eligible for promotion -> semantic
+    m3 = client.post(
+        "/api/v1/memories",
+        headers=auth_headers(alice["access_token"]),
+        json={
+            "category": "working",
+            "content": "Current architecture decision uses pgvector HNSW indexing",
+            "confidence": 90,
+            "importance": 85,
+            "decay_curve": "exponential",
+            "related_entities": ["pgvector"],
+        },
+    )
+    assert m3.status_code == 201
+    working_id = m3.json()["id"]
+
+    # 4: Low-importance decaying memory eligible for pruning when prune_decayed=True
+    m4 = client.post(
+        "/api/v1/memories",
+        headers=auth_headers(alice["access_token"]),
+        json={
+            "category": "episodic",
+            "content": "Temporary curl test note from Tuesday",
+            "confidence": 60,
+            "importance": 10,
+            "decay_curve": "exponential",
+        },
+    )
+    assert m4.status_code == 201
+    low_id = m4.json()["id"]
+
+    # Dry run previews without mutating DB
+    preview = client.post(
+        "/api/v1/memories/consolidate",
+        headers=auth_headers(alice["access_token"]),
+        json={
+            "dry_run": True,
+            "similarity_threshold": 0.72,
+            "promote_working": True,
+            "prune_decayed": True,
+            "min_retention_score": 20.0,
+        },
+    )
+    assert preview.status_code == 200
+    preview_body = preview.json()
+    assert preview_body["dry_run"] is True
+    assert len(preview_body["merged_groups"]) == 1
+    assert any(p["memory_id"] == working_id for p in preview_body["promoted"])
+    assert low_id in preview_body["pruned_ids"]
+    assert client.get("/api/v1/memories", headers=auth_headers(alice["access_token"])).json()["total"] == 4
+
+    # Apply consolidation mutates cleanly
+    applied = client.post(
+        "/api/v1/memories/consolidate",
+        headers=auth_headers(alice["access_token"]),
+        json={
+            "dry_run": False,
+            "similarity_threshold": 0.72,
+            "promote_working": True,
+            "prune_decayed": True,
+            "min_retention_score": 20.0,
+        },
+    )
+    assert applied.status_code == 200
+    applied_body = applied.json()
+    assert applied_body["dry_run"] is False
+    assert len(applied_body["created_memories"]) == 1
+    assert applied_body["created_memories"][0]["has_embedding"] is True
+
+    after = client.get("/api/v1/memories", headers=auth_headers(alice["access_token"])).json()
+    # 4 -> merged 2 into 1 (-1), pruned 1 (-1) => 2 remaining
+    assert after["total"] == 2
+    promoted_record = next(item for item in after["items"] if item["id"] == working_id)
+    assert promoted_record["category"] == "semantic"
+    assert promoted_record["decay_curve"] == "logarithmic"
+    assert all(item["id"] != low_id for item in after["items"])
+
+

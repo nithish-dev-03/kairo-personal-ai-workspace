@@ -6,6 +6,11 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from kairo_api.ai.agents.memory_consolidator import (
+    cluster_similar_memories,
+    effective_retention_score,
+    synthesize_cluster_with_ai,
+)
 from kairo_api.ai.agents.memory_extractor import (
     extract_entities,
     extract_memories_with_ai,
@@ -21,7 +26,14 @@ from kairo_api.repositories import (
     VectorRepository,
 )
 from kairo_api.repositories.vector_repository import cosine_similarity
-from kairo_api.schemas import MemoryCreate, MemoryExtractRequest, MemoryUpdate
+from kairo_api.schemas import (
+    ConsolidationMergePreview,
+    ConsolidationPromotionPreview,
+    MemoryConsolidateRequest,
+    MemoryCreate,
+    MemoryExtractRequest,
+    MemoryUpdate,
+)
 
 logger = logging.getLogger("kairo_api.memories")
 
@@ -366,3 +378,167 @@ class MemoryService:
                 self.db.refresh(mem)
 
         return created, skipped_duplicates, chosen_model
+
+    def consolidate(
+        self,
+        payload: MemoryConsolidateRequest,
+    ) -> dict:
+        rows = list(
+            self.db.scalars(
+                select(Memory)
+                .where(
+                    Memory.workspace_id == self.workspace_id,
+                    Memory.user_id == self.user_id,
+                )
+                .order_by(Memory.updated_at.desc())
+            ).all()
+        )
+        total_before = len(rows)
+        if total_before == 0:
+            return {
+                "dry_run": payload.dry_run,
+                "merged_groups": [],
+                "promoted": [],
+                "pruned_ids": [],
+                "created_memories": [],
+                "removed_count": 0,
+                "total_before": 0,
+                "total_after": 0,
+                "model": "",
+            }
+
+        clusters = cluster_similar_memories(
+            rows,
+            similarity_threshold=payload.similarity_threshold,
+        )
+        if clusters and self.chat_provider is None:
+            raise AppError(
+                code="PROVIDER_NOT_CONFIGURED",
+                message="Configure a Gemini API key in Settings to merge memories with AI.",
+                status_code=400,
+            )
+
+        chosen_model = (
+            self.model_resolver(payload.model)
+            if self.model_resolver
+            else (payload.model or "test-model")
+        )
+
+        merged_ids: set[str] = set()
+        merge_previews: list[ConsolidationMergePreview] = []
+        created_memories: list[Memory] = []
+
+        for cluster in clusters:
+            assert self.chat_provider is not None
+            synthesis = synthesize_cluster_with_ai(
+                provider=self.chat_provider,
+                model=chosen_model,
+                group=cluster.memories,
+            )
+            source_ids = [m.id for m in cluster.memories]
+            source_contents = [m.content for m in cluster.memories]
+            merged_ids.update(source_ids)
+
+            merge_previews.append(
+                ConsolidationMergePreview(
+                    source_ids=source_ids,
+                    source_contents=source_contents,
+                    merged_content=synthesis.content,
+                    category=synthesis.category,  # type: ignore[arg-type]
+                    decay_curve=synthesis.decay_curve,  # type: ignore[arg-type]
+                    confidence=synthesis.confidence,
+                    importance=synthesis.importance,
+                    related_entities=synthesis.related_entities,
+                    similarity_score=cluster.similarity_score,
+                )
+            )
+
+            if not payload.dry_run:
+                vec, emb_model = self._try_embed(synthesis.content)
+                consolidated = Memory(
+                    workspace_id=self.workspace_id,
+                    user_id=self.user_id,
+                    category=synthesis.category,
+                    content=synthesis.content,
+                    source="AI Consolidation",
+                    source_snippet=" | ".join(c[:80] for c in source_contents[:3]),
+                    confidence=synthesis.confidence,
+                    importance=synthesis.importance,
+                    decay_curve=synthesis.decay_curve,
+                    related_entities=synthesis.related_entities,
+                    embedding=vec,
+                    embedding_model=emb_model,
+                )
+                self.db.add(consolidated)
+                created_memories.append(consolidated)
+                for src in cluster.memories:
+                    self.db.delete(src)
+
+        promotions: list[ConsolidationPromotionPreview] = []
+        promoted_ids: set[str] = set()
+        if payload.promote_working:
+            for mem in rows:
+                if mem.id in merged_ids:
+                    continue
+                if mem.category in {"working", "episodic"} and mem.importance >= 75:
+                    target_decay = (
+                        "persistent"
+                        if mem.importance >= 90
+                        else "logarithmic"
+                    )
+                    promotions.append(
+                        ConsolidationPromotionPreview(
+                            memory_id=mem.id,
+                            content=mem.content,
+                            from_category=mem.category,  # type: ignore[arg-type]
+                            to_category="semantic",
+                            to_decay_curve=target_decay,  # type: ignore[arg-type]
+                        )
+                    )
+                    promoted_ids.add(mem.id)
+                    if not payload.dry_run:
+                        mem.category = "semantic"
+                        mem.decay_curve = target_decay
+                        if not mem.related_entities:
+                            mem.related_entities = extract_entities(mem.content)
+                        mem.updated_at = datetime.now(UTC)
+
+        pruned_ids: list[str] = []
+        if payload.prune_decayed:
+            now = datetime.now(UTC)
+            for mem in rows:
+                if mem.id in merged_ids or mem.id in promoted_ids:
+                    continue
+                if mem.decay_curve == "persistent":
+                    continue
+                retention = effective_retention_score(
+                    importance=mem.importance,
+                    decay_curve=mem.decay_curve,
+                    updated_at=mem.updated_at,
+                    now=now,
+                )
+                if retention < payload.min_retention_score:
+                    pruned_ids.append(mem.id)
+                    if not payload.dry_run:
+                        self.db.delete(mem)
+
+        removed_count = len(merged_ids) + len(pruned_ids)
+        total_after = total_before - removed_count + len(merge_previews)
+
+        if not payload.dry_run and (created_memories or promoted_ids or pruned_ids):
+            self.db.commit()
+            for mem in created_memories:
+                self.db.refresh(mem)
+
+        return {
+            "dry_run": payload.dry_run,
+            "merged_groups": merge_previews,
+            "promoted": promotions,
+            "pruned_ids": pruned_ids,
+            "created_memories": created_memories,
+            "removed_count": removed_count,
+            "total_before": total_before,
+            "total_after": total_after,
+            "model": chosen_model,
+        }
+

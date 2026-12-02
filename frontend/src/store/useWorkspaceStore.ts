@@ -14,6 +14,7 @@ import {
   type BackendKnowledgeSearchResult,
 } from '@/services/knowledgeApi';
 import {
+  consolidateMemories as consolidateMemoriesApi,
   createMemory,
   deleteMemory,
   extractMemories as extractMemoriesApi,
@@ -23,6 +24,7 @@ import {
   searchMemories as searchMemoriesApi,
   updateMemory,
   type BackendMemory,
+  type ConsolidateMemoriesResponse,
 } from '@/services/memoriesApi';
 import {
   clearNotifications as clearNotificationsApi,
@@ -409,6 +411,14 @@ interface WorkspaceState {
     source?: string;
   }) => Promise<{ created: MemoryRecord[]; skippedDuplicates: number; model: string }>;
   reindexMemories: (force?: boolean) => Promise<{ reindexed: number; total: number }>;
+  consolidateMemories: (options?: {
+    dryRun?: boolean;
+    similarityThreshold?: number;
+    promoteWorking?: boolean;
+    pruneDecayed?: boolean;
+    minRetentionScore?: number;
+    model?: string;
+  }) => Promise<ConsolidateMemoriesResponse>;
   addMemory: (input: {
     category: MemoryRecord['category'];
     content: string;
@@ -967,6 +977,26 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   reindexMemories: async (force = false) => {
     const res = await reindexMemoriesApi(force);
     await get().loadMemories();
+    return res;
+  },
+
+  consolidateMemories: async (options = {}) => {
+    const chosenModel =
+      options.model ||
+      get().getSectionModel('assistant') ||
+      get().provider.selectedModel ||
+      '';
+    const res = await consolidateMemoriesApi({
+      dry_run: options.dryRun ?? false,
+      similarity_threshold: options.similarityThreshold ?? 0.78,
+      promote_working: options.promoteWorking ?? true,
+      prune_decayed: options.pruneDecayed ?? false,
+      min_retention_score: options.minRetentionScore ?? 20,
+      model: chosenModel,
+    });
+    if (!res.dry_run) {
+      await get().loadMemories();
+    }
     return res;
   },
 

@@ -53,6 +53,47 @@ export interface ReindexMemoriesResponse {
   total: number;
 }
 
+export interface ConsolidateMemoriesPayload {
+  dry_run?: boolean;
+  similarity_threshold?: number;
+  promote_working?: boolean;
+  prune_decayed?: boolean;
+  min_retention_score?: number;
+  model?: string;
+}
+
+export interface ConsolidationMergePreview {
+  source_ids: string[];
+  source_contents: string[];
+  merged_content: string;
+  category: MemoryCategory;
+  decay_curve: DecayCurve;
+  confidence: number;
+  importance: number;
+  related_entities: string[];
+  similarity_score: number;
+}
+
+export interface ConsolidationPromotionPreview {
+  memory_id: string;
+  content: string;
+  from_category: MemoryCategory;
+  to_category: MemoryCategory;
+  to_decay_curve: DecayCurve;
+}
+
+export interface ConsolidateMemoriesResponse {
+  dry_run: boolean;
+  merged_groups: ConsolidationMergePreview[];
+  promoted: ConsolidationPromotionPreview[];
+  pruned_ids: string[];
+  created_memories: BackendMemory[];
+  removed_count: number;
+  total_before: number;
+  total_after: number;
+  model: string;
+}
+
 export async function fetchMemories(
   offset = 0,
   limit = 100,
@@ -93,6 +134,16 @@ export async function extractMemories(
 export async function reindexMemories(force = false): Promise<ReindexMemoriesResponse> {
   return apiRequest<ReindexMemoriesResponse>(`/memories/reindex?force=${force}`, {
     method: 'POST',
+    timeoutMs: 90_000,
+  });
+}
+
+export async function consolidateMemories(
+  payload: ConsolidateMemoriesPayload,
+): Promise<ConsolidateMemoriesResponse> {
+  return apiRequest<ConsolidateMemoriesResponse>('/memories/consolidate', {
+    method: 'POST',
+    body: payload,
     timeoutMs: 90_000,
   });
 }

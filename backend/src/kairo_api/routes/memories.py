@@ -13,6 +13,8 @@ from kairo_api.config import get_settings
 from kairo_api.db import get_db
 from kairo_api.models import Memory
 from kairo_api.schemas import (
+    MemoryConsolidateRequest,
+    MemoryConsolidateResponse,
     MemoryCreate,
     MemoryExtractRequest,
     MemoryExtractResponse,
@@ -136,6 +138,27 @@ def reindex_memories(
 ) -> MemoryReindexResponse:
     reindexed, total = service.reindex(force=force)
     return MemoryReindexResponse(reindexed=reindexed, total=total)
+
+
+@memories_router.post("/consolidate", response_model=MemoryConsolidateResponse)
+def consolidate_memories(
+    payload: MemoryConsolidateRequest,
+    service: MemoryServiceDependency,
+) -> MemoryConsolidateResponse:
+    result = service.consolidate(payload)
+    return MemoryConsolidateResponse(
+        dry_run=result["dry_run"],
+        merged_groups=result["merged_groups"],
+        promoted=result["promoted"],
+        pruned_ids=result["pruned_ids"],
+        created_memories=[
+            _to_memory_response(item) for item in result["created_memories"]
+        ],
+        removed_count=result["removed_count"],
+        total_before=result["total_before"],
+        total_after=result["total_after"],
+        model=result["model"],
+    )
 
 
 @memories_router.post("", response_model=MemoryResponse, status_code=status.HTTP_201_CREATED)
