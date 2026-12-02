@@ -202,8 +202,9 @@ describe('Chat Submission & SSE Streaming', () => {
     );
 
     const textarea = await screen.findByPlaceholderText(/ask kairo anything/i);
-    await user.type(textarea, 'Explain pgvector');
-    await user.click(screen.getByRole('button', { name: /send/i }));
+    await user.type(textarea, 'Explain pgvector{Shift>}{Enter}{/Shift}details');
+    expect(screen.queryByText('Hello from Kairo!')).not.toBeInTheDocument();
+    await user.keyboard('{Enter}');
 
     await waitFor(() => {
       expect(screen.getByText('Hello from Kairo!')).toBeInTheDocument();
@@ -507,5 +508,157 @@ describe('Chat Submission & SSE Streaming', () => {
       expect.stringContaining('/conversations/conv-1/messages/msg-3'),
       expect.objectContaining({ method: 'DELETE' }),
     );
+  });
+
+  it('shows relevant RAG citations only for matching turns and omits stale citations on general chat', async () => {
+    const user = userEvent.setup();
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+
+      if (url.includes('/settings/providers/gemini') && method === 'GET' && !url.includes('/models')) {
+        return new Response(
+          JSON.stringify({
+            provider: 'gemini',
+            configured: true,
+            masked_api_key: 'AIza...7890',
+            selected_model: 'gemini-2.5-flash',
+            status: 'connected',
+            last_validated_at: '2026-12-01T08:00:00Z',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (url.includes('/settings/providers/gemini/models')) {
+        return new Response(
+          JSON.stringify({
+            models: [
+              {
+                name: 'gemini-2.5-flash',
+                display_name: 'Gemini 2.5 Flash',
+                description: 'Fast',
+                input_token_limit: 1048576,
+                output_token_limit: 8192,
+                supported_generation_methods: ['generateContent'],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (url.includes('/conversations?') && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: 'conv-rag',
+                title: 'Leave & General Chat',
+                preview: 'Python is a general-purpose language.',
+                model: 'gemini-2.5-flash',
+                pinned: false,
+                updated_at: '2026-12-02T05:00:00Z',
+                messages: [],
+              },
+            ],
+            total: 1,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (url.endsWith('/conversations/conv-rag') && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            id: 'conv-rag',
+            title: 'Leave & General Chat',
+            preview: 'Python is a general-purpose language.',
+            model: 'gemini-2.5-flash',
+            pinned: false,
+            updated_at: '2026-12-02T05:01:00Z',
+            messages: [
+              {
+                id: 'm1',
+                role: 'user',
+                content: 'Tell me about CL',
+                input_tokens: 0,
+                output_tokens: 0,
+                citations: [],
+                created_at: '2026-12-02T05:00:00Z',
+              },
+              {
+                id: 'm2',
+                role: 'assistant',
+                content: 'Casual Leave (CL) allows up to 3 consecutive days.',
+                input_tokens: 10,
+                output_tokens: 12,
+                citations: [
+                  {
+                    id: 'cit-cl-1',
+                    label: 'ms-leave-policy.pdf · Section 5',
+                    source_type: 'document',
+                    location: 'Section 5',
+                    confidence: 0.78,
+                  },
+                ],
+                created_at: '2026-12-02T05:00:05Z',
+              },
+              {
+                id: 'm3',
+                role: 'user',
+                content: 'What is Python?',
+                input_tokens: 0,
+                output_tokens: 0,
+                citations: [],
+                created_at: '2026-12-02T05:01:00Z',
+              },
+              {
+                id: 'm4',
+                role: 'assistant',
+                content: 'Python is a high-level programming language.',
+                input_tokens: 8,
+                output_tokens: 9,
+                citations: [],
+                created_at: '2026-12-02T05:01:05Z',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      return new Response('{}', { status: 200 });
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <MemoryRouter>
+            <AssistantPage />
+          </MemoryRouter>
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Python is a high-level programming language.')).toBeInTheDocument();
+    });
+
+    // Only the matching RAG turn renders a Relevant Context row & relevance score
+    expect(screen.getAllByText(/Relevant Context:/i)).toHaveLength(1);
+    expect(screen.getByText('ms-leave-policy.pdf · Section 5')).toBeInTheDocument();
+    expect(screen.getByText('78%')).toBeInTheDocument();
+
+    // Inspector Sources tab reflects the latest general turn instead of leaking Turn 1's leave policy
+    await user.click(screen.getByRole('button', { name: 'sources' }));
+    expect(
+      screen.getByText('No workspace documents or memories matched the latest prompt.'),
+    ).toBeInTheDocument();
   });
 });

@@ -27,7 +27,7 @@ class ChatPipeline:
         history: list[dict[str, str]],
     ) -> tuple[list[dict[str, str]], RetrievedContext]:
         retrieved = (
-            self.retriever.retrieve(query=query)
+            self.retriever.retrieve(query=query, history=history)
             if self.retriever is not None
             else RetrievedContext()
         )

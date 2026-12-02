@@ -29,6 +29,7 @@ import type { ChatMessage } from '@/types';
 interface ChatMessageListProps {
   messages: ChatMessage[];
   isStreaming: boolean;
+  showCitations?: boolean;
   speakingMessageId?: string | null;
   ttsLoadingId?: string | null;
   onSpeak?: (msgId: string, content: string) => void;
@@ -47,6 +48,7 @@ interface ChatMessageListProps {
 export function ChatMessageList({
   messages,
   isStreaming,
+  showCitations = true,
   speakingMessageId = null,
   ttsLoadingId = null,
   onSpeak,
@@ -224,7 +226,7 @@ export function ChatMessageList({
                         if (e.key === 'Escape') {
                           e.preventDefault();
                           cancelEditing();
-                        } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                        } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                           e.preventDefault();
                           void submitEdit(msg, true);
                         }
@@ -354,15 +356,20 @@ export function ChatMessageList({
                   </div>
                 )}
 
-                {/* Citations */}
-                {msg.citations && msg.citations.length > 0 && msg.content && (
+                {/* Relevant Context Citations */}
+                {showCitations && msg.citations && msg.citations.length > 0 && msg.content && (
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-                      Citations:
+                      Relevant Context:
                     </span>
                     {msg.citations.map((cit) => (
                       <span
                         key={cit.id}
+                        title={
+                          typeof cit.confidence === 'number' && cit.confidence > 0
+                            ? `${cit.label} (${Math.round(cit.confidence * 100)}% relevance)`
+                            : cit.label
+                        }
                         className={cn(
                           'inline-flex items-center gap-1.5 rounded-sm border px-2 py-0.5 font-mono text-[11px]',
                           cit.type === 'memory'
@@ -376,6 +383,11 @@ export function ChatMessageList({
                           <FileText className="h-3 w-3 text-primary" />
                         )}
                         <span>{cit.label}</span>
+                        {typeof cit.confidence === 'number' && cit.confidence > 0 && (
+                          <span className="text-[10px] text-muted-foreground">
+                            {Math.round(cit.confidence * 100)}%
+                          </span>
+                        )}
                       </span>
                     ))}
                   </div>

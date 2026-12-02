@@ -181,22 +181,56 @@ describe('Provider Settings, Live Models, Error & Model Selection', () => {
         },
       ],
       providerLoaded: true,
+      voicesLoaded: true,
     });
 
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      if (url.includes('/voice/voices')) {
+        return new Response(JSON.stringify({ voices: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.includes('/settings/providers/gemini/models')) {
+        return new Response(
+          JSON.stringify({
+            models: [
+              {
+                name: 'gemini-2.5-flash',
+                display_name: 'Gemini 2.5 Flash',
+                description: 'Fast',
+                input_token_limit: 1048576,
+                output_token_limit: 8192,
+                supported_generation_methods: ['generateContent'],
+              },
+              {
+                name: 'gemini-2.5-pro',
+                display_name: 'Gemini 2.5 Pro',
+                description: 'Reasoning',
+                input_token_limit: 1048576,
+                output_token_limit: 8192,
+                supported_generation_methods: ['generateContent'],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(
         JSON.stringify({
           provider: 'gemini',
           configured: true,
           masked_api_key: 'AIza...7890',
-          selected_model: 'gemini-2.5-pro',
+          selected_model: method === 'PUT' ? 'gemini-2.5-pro' : 'gemini-2.5-flash',
           status: 'connected',
           last_validated_at: '2026-12-01T08:00:00Z',
           error_message: null,
         }),
         { status: 200, headers: { 'content-type': 'application/json' } },
-      ),
-    );
+      );
+    });
 
     const user = userEvent.setup();
     renderSettings('/settings?tab=ai-preferences');

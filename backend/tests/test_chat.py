@@ -237,3 +237,151 @@ def test_individual_message_edit_targeted_regenerate_and_delete(client: TestClie
     assert ai_edit_res.status_code == 400
     assert ai_edit_res.json()["error"]["code"] == "INVALID_EDIT_TARGET"
 
+
+def test_rag_retrieves_only_relevant_chunks_and_omits_citations_for_unrelated_chat(
+    client: TestClient,
+) -> None:
+    alice = register_and_login(client, email="alice-rag-relevance@example.com")
+
+    col_res = client.post(
+        "/api/v1/knowledge/collections",
+        headers=auth_headers(alice["access_token"]),
+        json={"name": "HR Policies", "description": "Company handbook"},
+    )
+    assert col_res.status_code == 201
+    collection_id = col_res.json()["id"]
+
+    # Indexed policy document containing Casual Leave (CL) details
+    doc_res = client.post(
+        "/api/v1/knowledge/documents",
+        headers=auth_headers(alice["access_token"]),
+        json={
+            "collection_id": collection_id,
+            "filename": "ms-leave-policy.pdf",
+            "file_type": "pdf",
+            "content": "Company Leave Policy: Casual Leave (CL) allows up to 3 consecutive days per quarter.",
+        },
+    )
+    assert doc_res.status_code == 201
+
+    # Pending (not yet ingested) document should never appear in RAG citations
+    pending_res = client.post(
+        "/api/v1/knowledge/documents/upload",
+        headers=auth_headers(alice["access_token"]),
+        data={"collection_id": collection_id, "auto_ingest": "false"},
+        files={"file": ("draft-cl.txt", b"Draft CL policy text", "text/plain")},
+    )
+    assert pending_res.status_code == 201
+    assert pending_res.json()["status"] == "pending"
+
+    conv_res = client.post(
+        "/api/v1/conversations",
+        headers=auth_headers(alice["access_token"]),
+        json={"title": "RAG relevance", "model": "test-model"},
+    )
+    assert conv_res.status_code == 201
+    conv_id = conv_res.json()["id"]
+
+    # Domain query referencing CL matches only the indexed leave policy
+    cl_res = client.post(
+        "/api/v1/chat",
+        headers=auth_headers(alice["access_token"]),
+        json={
+            "conversation_id": conv_id,
+            "message": "Tell me about CL",
+            "model": "test-model",
+        },
+    )
+    assert cl_res.status_code == 200
+    cl_citations = cl_res.json()["citations"]
+    assert len(cl_citations) == 1
+    assert "ms-leave-policy.pdf" in cl_citations[0]["label"]
+
+    # General non-RAG query must NOT return unrelated leave-policy attachments
+    unrelated_res = client.post(
+        "/api/v1/chat",
+        headers=auth_headers(alice["access_token"]),
+        json={
+            "conversation_id": conv_id,
+            "message": "What is Python?",
+            "model": "test-model",
+        },
+    )
+    assert unrelated_res.status_code == 200
+    assert unrelated_res.json()["citations"] == []
+
+
+def test_personal_self_intro_recalls_semantic_memory_without_document_noise(
+    client: TestClient,
+) -> None:
+    alice = register_and_login(client, email="alice-self-intro@example.com")
+
+    mem_res = client.post(
+        "/api/v1/memories",
+        headers=auth_headers(alice["access_token"]),
+        json={
+            "category": "semantic",
+            "content": "My name is Nirmal Sing Nithish. I'm a software developer with 2+ years of experience.",
+            "confidence": 95,
+            "importance": 90,
+        },
+    )
+    assert mem_res.status_code == 201
+
+    col_res = client.post(
+        "/api/v1/knowledge/collections",
+        headers=auth_headers(alice["access_token"]),
+        json={"name": "Leave Docs", "description": "Policies"},
+    )
+    assert col_res.status_code == 201
+
+    doc_res = client.post(
+        "/api/v1/knowledge/documents",
+        headers=auth_headers(alice["access_token"]),
+        json={
+            "collection_id": col_res.json()["id"],
+            "filename": "ms-leave-policy.pdf",
+            "file_type": "pdf",
+            "content": "For emergency permission, you need to apply before noon.",
+        },
+    )
+    assert doc_res.status_code == 201
+
+    conv_res = client.post(
+        "/api/v1/conversations",
+        headers=auth_headers(alice["access_token"]),
+        json={"title": "Self intro", "model": "test-model"},
+    )
+    assert conv_res.status_code == 201
+    conv_id = conv_res.json()["id"]
+
+    intro_res = client.post(
+        "/api/v1/chat",
+        headers=auth_headers(alice["access_token"]),
+        json={
+            "conversation_id": conv_id,
+            "message": "give me a self intro",
+            "model": "test-model",
+        },
+    )
+    assert intro_res.status_code == 200
+    intro_body = intro_res.json()
+    assert len(intro_body["citations"]) == 1
+    assert intro_body["citations"][0]["source_type"] == "memory"
+    assert intro_body["citations"][0]["label"] == "Memory (semantic)"
+
+    followup_res = client.post(
+        "/api/v1/chat",
+        headers=auth_headers(alice["access_token"]),
+        json={
+            "conversation_id": conv_id,
+            "message": "Not yours I need mine",
+            "model": "test-model",
+        },
+    )
+    assert followup_res.status_code == 200
+    followup_body = followup_res.json()
+    assert [c["source_type"] for c in followup_body["citations"]] == ["memory"]
+
+
+

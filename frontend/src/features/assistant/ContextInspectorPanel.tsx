@@ -23,12 +23,11 @@ export function ContextInspectorPanel({
   const [tab, setTab] = useState<'memories' | 'sources' | 'tools'>('memories');
 
   const activeConv = conversations.find((c) => c.id === activeConversationId);
-  const activeCitations =
-    activeConv?.messages
-      .slice()
-      .reverse()
-      .find((m) => m.role === 'assistant' && m.citations && m.citations.length > 0)
-      ?.citations ?? [];
+  const latestAssistant = activeConv?.messages
+    .slice()
+    .reverse()
+    .find((m) => m.role === 'assistant');
+  const activeCitations = latestAssistant?.citations ?? [];
 
   return (
     <aside
@@ -143,11 +142,15 @@ export function ContextInspectorPanel({
             <div className="rounded-lg border border-border-subtle bg-surface p-3 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                  {activeCitations.length > 0 ? 'Turn Citations' : 'Indexed Documents'}
+                  {activeCitations.length > 0
+                    ? 'Matched Context'
+                    : latestAssistant
+                      ? 'Latest Turn Context'
+                      : 'Indexed Documents'}
                 </span>
                 <span className="font-mono text-[11px] text-muted-foreground">
                   {activeCitations.length > 0
-                    ? `${activeCitations.length} cited`
+                    ? `${activeCitations.length} matched`
                     : `${documents.length} docs`}
                 </span>
               </div>
@@ -158,10 +161,17 @@ export function ContextInspectorPanel({
                     className="flex items-start gap-2 rounded-md bg-surface-elevated p-2.5"
                   >
                     <FileText className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-medium text-foreground">
-                        {cit.label}
-                      </p>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="truncate text-xs font-medium text-foreground">
+                          {cit.label}
+                        </p>
+                        {typeof cit.confidence === 'number' && cit.confidence > 0 && (
+                          <span className="shrink-0 font-mono text-[10px] text-primary">
+                            {Math.round(cit.confidence * 100)}%
+                          </span>
+                        )}
+                      </div>
                       <p className="font-mono text-[10px] text-muted-foreground">
                         {cit.type}
                         {cit.location ? ` · ${cit.location}` : ''}
@@ -169,27 +179,36 @@ export function ContextInspectorPanel({
                     </div>
                   </div>
                 ))
-              ) : documents.length === 0 ? (
-                <p className="text-xs text-muted-foreground">
-                  Upload documents in Knowledge Base to enable RAG citations.
-                </p>
               ) : (
-                documents.slice(0, 4).map((doc) => (
-                  <div
-                    key={doc.id}
-                    className="flex items-start gap-2 rounded-md bg-surface-elevated p-2.5"
-                  >
-                    <FileText className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-medium text-foreground">
-                        {doc.filename}
-                      </p>
-                      <p className="font-mono text-[10px] text-muted-foreground">
-                        {doc.vectorCount} chunks · {doc.sizeLabel}
-                      </p>
-                    </div>
-                  </div>
-                ))
+                <>
+                  {latestAssistant && (
+                    <p className="rounded-md bg-surface-elevated px-2.5 py-2 text-[11px] text-muted-foreground">
+                      No workspace documents or memories matched the latest prompt.
+                    </p>
+                  )}
+                  {documents.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      Upload documents in Knowledge Base to enable RAG citations.
+                    </p>
+                  ) : (
+                    documents.slice(0, 4).map((doc) => (
+                      <div
+                        key={doc.id}
+                        className="flex items-start gap-2 rounded-md bg-surface-elevated p-2.5"
+                      >
+                        <FileText className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-medium text-foreground">
+                            {doc.filename}
+                          </p>
+                          <p className="font-mono text-[10px] text-muted-foreground">
+                            {doc.vectorCount} chunks · {doc.sizeLabel}
+                          </p>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </>
               )}
             </div>
           )}

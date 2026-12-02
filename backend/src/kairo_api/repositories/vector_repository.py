@@ -110,6 +110,7 @@ class VectorRepository:
                     KnowledgeChunk.workspace_id == self.workspace_id,
                     KnowledgeChunk.user_id == self.user_id,
                     KnowledgeChunk.embedding.is_not(None),
+                    Document.status == "indexed",
                 )
             )
             if collection_id:
@@ -129,6 +130,7 @@ class VectorRepository:
                 KnowledgeChunk.workspace_id == self.workspace_id,
                 KnowledgeChunk.user_id == self.user_id,
                 KnowledgeChunk.embedding.is_not(None),
+                Document.status == "indexed",
             )
         )
         if collection_id:

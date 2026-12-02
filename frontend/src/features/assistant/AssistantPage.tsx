@@ -50,6 +50,7 @@ export function AssistantPage() {
   const isLoading = useAssistantStore((s) => s.isLoading);
   const error = useAssistantStore((s) => s.error);
   const availableModels = useWorkspaceStore((s) => s.availableModels);
+  const citationChipsEnabled = useWorkspaceStore((s) => s.preferences.citationChipsEnabled);
   const assistantModel = useWorkspaceStore((s) => s.getSectionModel('assistant'));
   const transcribeModel = useWorkspaceStore((s) => s.getSectionModel('transcribe'));
   const ttsModel = useWorkspaceStore((s) => s.getSectionModel('tts'));
@@ -170,7 +171,7 @@ export function AssistantPage() {
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       handleSend();
     }
@@ -331,6 +332,7 @@ export function AssistantPage() {
           <ChatMessageList
             messages={activeConv?.messages ?? []}
             isStreaming={isStreaming}
+            showCitations={citationChipsEnabled}
             speakingMessageId={speakingMessageId}
             ttsLoadingId={ttsLoadingId}
             onSpeak={(msgId, content) => void handleSpeakMessage(msgId, content)}
@@ -389,7 +391,7 @@ export function AssistantPage() {
                 value={draftPrompt}
                 onChange={(e) => setDraftPrompt(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder="Ask Kairo anything, or press ⌘ + Enter to send..."
+                placeholder="Ask Kairo anything, press Enter to send (Shift + Enter for new line)..."
                 className="w-full resize-none bg-transparent px-1 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
               />
 

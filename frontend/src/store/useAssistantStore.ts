@@ -9,7 +9,9 @@ import {
   streamRegenerateChatMessage,
   updateConversation as updateConversationApi,
   updateConversationMessage as updateConversationMessageApi,
+  type BackendCitation,
   type BackendConversation,
+  type StreamCallbacks,
 } from '@/services/chatApi';
 import type { AIModelId, ChatMessage, CitationSource, Conversation } from '@/types';
 import { useWorkspaceStore } from './useWorkspaceStore';
@@ -59,15 +61,19 @@ function formatTimestamp(value: string): string {
   });
 }
 
+function mapCitations(rawCitations: BackendCitation[] | undefined): CitationSource[] {
+  return (rawCitations ?? []).map((c) => ({
+    id: c.id,
+    label: c.label,
+    type: c.source_type,
+    location: c.location ?? undefined,
+    confidence: c.confidence ?? undefined,
+  }));
+}
+
 function mapConversation(apiConversation: BackendConversation): Conversation {
   const messages: ChatMessage[] = (apiConversation.messages ?? []).map((message) => {
-    const citations: CitationSource[] = (message.citations ?? []).map((c) => ({
-      id: c.id,
-      label: c.label,
-      type: c.source_type,
-      location: c.location ?? undefined,
-      confidence: c.confidence ?? undefined,
-    }));
+    const citations = mapCitations(message.citations);
 
     return {
       id: message.id,
@@ -395,24 +401,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
         conversationId,
         messageText,
         conversation.model,
-        {
-          onDelta: (delta) => {
-            set((state) => ({
-              conversations: state.conversations.map((item) =>
-                item.id === conversationId
-                  ? {
-                      ...item,
-                      messages: item.messages.map((msg) =>
-                        msg.id === streamingAssistantId
-                          ? { ...msg, content: msg.content + delta }
-                          : msg,
-                      ),
-                    }
-                  : item,
-              ),
-            }));
-          },
-        },
+        buildStreamCallbacks(set, conversationId, streamingAssistantId),
         controller.signal,
       );
 
@@ -463,6 +452,57 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
   },
 }));
 
+function buildStreamCallbacks(
+  set: (
+    partial:
+      | Partial<AssistantState>
+      | ((state: AssistantState) => Partial<AssistantState>),
+  ) => void,
+  conversationId: string,
+  streamingMessageId: string,
+): StreamCallbacks {
+  return {
+    onDelta: (delta) => {
+      set((state) => ({
+        conversations: state.conversations.map((item) =>
+          item.id === conversationId
+            ? {
+                ...item,
+                messages: item.messages.map((msg) =>
+                  msg.id === streamingMessageId
+                    ? { ...msg, content: msg.content + delta }
+                    : msg,
+                ),
+              }
+            : item,
+        ),
+      }));
+    },
+    onDone: (payload) => {
+      const citations = mapCitations(payload.citations);
+      set((state) => ({
+        conversations: state.conversations.map((item) =>
+          item.id === conversationId
+            ? {
+                ...item,
+                messages: item.messages.map((msg) =>
+                  msg.id === streamingMessageId
+                    ? {
+                        ...msg,
+                        id: payload.message_id || msg.id,
+                        content: payload.content || msg.content,
+                        citations: citations.length > 0 ? citations : undefined,
+                      }
+                    : msg,
+                ),
+              }
+            : item,
+        ),
+      }));
+    },
+  };
+}
+
 async function streamRegenerateIntoStore(
   set: (
     partial:
@@ -504,24 +544,7 @@ async function streamRegenerateIntoStore(
     await streamRegenerateChatMessage(
       conversation.id,
       conversation.model,
-      {
-        onDelta: (delta) => {
-          set((state) => ({
-            conversations: state.conversations.map((item) =>
-              item.id === conversation.id
-                ? {
-                    ...item,
-                    messages: item.messages.map((msg) =>
-                      msg.id === streamingAssistantId
-                        ? { ...msg, content: msg.content + delta }
-                        : msg,
-                    ),
-                  }
-                : item,
-            ),
-          }));
-        },
-      },
+      buildStreamCallbacks(set, conversation.id, streamingAssistantId),
       controller.signal,
       userMessageId,
     );
