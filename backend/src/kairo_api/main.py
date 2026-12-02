@@ -23,6 +23,7 @@ from kairo_api.routes.health import health_router
 from kairo_api.routes.memories import memories_router
 from kairo_api.routes.providers import provider_router
 from kairo_api.routes.tasks import tasks_router
+from kairo_api.routes.tools import tools_router
 from kairo_api.routes.users import user_router
 from kairo_api.routes.voice import voice_router
 
@@ -71,6 +72,7 @@ app.include_router(user_router)
 app.include_router(provider_router)
 app.include_router(tasks_router)
 app.include_router(memories_router)
+app.include_router(tools_router)
 app.include_router(core_router)
 app.include_router(chat_router)
 app.include_router(voice_router)

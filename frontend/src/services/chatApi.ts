@@ -8,6 +8,13 @@ export interface BackendCitation {
   confidence?: number | null;
 }
 
+export interface BackendToolCall {
+  id: string;
+  tool_name: string;
+  arguments_summary: string;
+  duration_ms: number;
+}
+
 export interface BackendMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -15,6 +22,7 @@ export interface BackendMessage {
   input_tokens: number;
   output_tokens: number;
   citations: BackendCitation[];
+  tool_calls?: BackendToolCall[];
   created_at: string;
 }
 
@@ -38,10 +46,18 @@ export interface ChatResponse {
     output_tokens: number;
   };
   citations: BackendCitation[];
+  tool_calls?: BackendToolCall[];
+}
+
+export interface ChatToolOptions {
+  enabledTools?: string[];
+  clientTimezone?: string;
+  clientLocation?: Record<string, unknown>;
 }
 
 export interface StreamCallbacks {
   onDelta: (delta: string) => void;
+  onToolCall?: (toolCall: BackendToolCall) => void;
   onDone?: (payload: ChatResponse) => void;
 }
 
@@ -110,11 +126,21 @@ export async function deleteConversationMessage(
   );
 }
 
+function buildToolPayload(options?: ChatToolOptions): Record<string, unknown> {
+  if (!options) return {};
+  return {
+    ...(options.enabledTools !== undefined ? { enabled_tools: options.enabledTools } : {}),
+    ...(options.clientTimezone ? { client_timezone: options.clientTimezone } : {}),
+    ...(options.clientLocation ? { client_location: options.clientLocation } : {}),
+  };
+}
+
 export async function sendChatMessage(
   conversationId: string,
   message: string,
   model?: string,
   signal?: AbortSignal,
+  toolOptions?: ChatToolOptions,
 ): Promise<ChatResponse> {
   return apiRequest<ChatResponse>('/chat', {
     method: 'POST',
@@ -122,6 +148,7 @@ export async function sendChatMessage(
       conversation_id: conversationId,
       message,
       model: model ?? '',
+      ...buildToolPayload(toolOptions),
     },
     signal,
     timeoutMs: 120_000,
@@ -141,6 +168,7 @@ async function readChatSseStream(
   const decoder = new TextDecoder();
   let buffer = '';
   let fullContent = '';
+  const collectedToolCalls: BackendToolCall[] = [];
   let finalPayload: ChatResponse | null = null;
 
   const processEventBlock = (block: string) => {
@@ -161,9 +189,14 @@ async function readChatSseStream(
       model?: string;
       usage?: { input_tokens: number; output_tokens: number };
       citations?: BackendCitation[];
+      tool_call?: BackendToolCall;
+      tool_calls?: BackendToolCall[];
     };
 
-    if (parsed.type === 'delta' && parsed.content) {
+    if (parsed.type === 'tool_call' && parsed.tool_call) {
+      collectedToolCalls.push(parsed.tool_call);
+      callbacks.onToolCall?.(parsed.tool_call);
+    } else if (parsed.type === 'delta' && parsed.content) {
       fullContent += parsed.content;
       callbacks.onDelta(parsed.content);
     } else if (parsed.type === 'error') {
@@ -176,6 +209,7 @@ async function readChatSseStream(
         model: parsed.model ?? fallbackModel ?? '',
         usage: parsed.usage ?? { input_tokens: 0, output_tokens: 0 },
         citations: parsed.citations ?? [],
+        tool_calls: parsed.tool_calls ?? collectedToolCalls,
       };
       callbacks.onDone?.(finalPayload);
     }
@@ -211,6 +245,7 @@ async function readChatSseStream(
     model: fallbackModel ?? '',
     usage: { input_tokens: 0, output_tokens: 0 },
     citations: [],
+    tool_calls: collectedToolCalls,
   };
 }
 
@@ -220,6 +255,7 @@ export async function streamChatMessage(
   model: string | undefined,
   callbacks: StreamCallbacks,
   signal?: AbortSignal,
+  toolOptions?: ChatToolOptions,
 ): Promise<ChatResponse> {
   const response = await apiStreamRequest('/chat/stream', {
     method: 'POST',
@@ -227,6 +263,7 @@ export async function streamChatMessage(
       conversation_id: conversationId,
       message,
       model: model ?? '',
+      ...buildToolPayload(toolOptions),
     },
     signal,
   });
@@ -239,6 +276,7 @@ export async function streamRegenerateChatMessage(
   callbacks: StreamCallbacks,
   signal?: AbortSignal,
   userMessageId?: string,
+  toolOptions?: ChatToolOptions,
 ): Promise<ChatResponse> {
   const response = await apiStreamRequest('/chat/regenerate/stream', {
     method: 'POST',
@@ -246,6 +284,7 @@ export async function streamRegenerateChatMessage(
       conversation_id: conversationId,
       model: model ?? '',
       ...(userMessageId ? { user_message_id: userMessageId } : {}),
+      ...buildToolPayload(toolOptions),
     },
     signal,
   });

@@ -11,9 +11,17 @@ import {
   updateConversationMessage as updateConversationMessageApi,
   type BackendCitation,
   type BackendConversation,
+  type BackendToolCall,
+  type ChatToolOptions,
   type StreamCallbacks,
 } from '@/services/chatApi';
-import type { AIModelId, ChatMessage, CitationSource, Conversation } from '@/types';
+import type {
+  AIModelId,
+  ChatMessage,
+  CitationSource,
+  Conversation,
+  ToolCallBadge,
+} from '@/types';
 import { useWorkspaceStore } from './useWorkspaceStore';
 
 interface AssistantState {
@@ -71,9 +79,35 @@ function mapCitations(rawCitations: BackendCitation[] | undefined): CitationSour
   }));
 }
 
+function mapToolCalls(rawToolCalls: BackendToolCall[] | undefined): ToolCallBadge[] {
+  return (rawToolCalls ?? []).map((tc) => ({
+    id: tc.id,
+    toolName: tc.tool_name,
+    argumentsSummary: tc.arguments_summary,
+    durationMs: tc.duration_ms,
+    status: 'completed',
+  }));
+}
+
+function buildChatToolOptions(): ChatToolOptions {
+  const ws = useWorkspaceStore.getState();
+  const clientTimezone =
+    Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  return {
+    ...(ws.toolsLoaded
+      ? { enabledTools: ws.workspaceTools.filter((t) => t.enabled).map((t) => t.id) }
+      : {}),
+    ...(clientTimezone ? { clientTimezone } : {}),
+    ...(ws.clientLocation
+      ? { clientLocation: ws.clientLocation as Record<string, unknown> }
+      : {}),
+  };
+}
+
 function mapConversation(apiConversation: BackendConversation): Conversation {
   const messages: ChatMessage[] = (apiConversation.messages ?? []).map((message) => {
     const citations = mapCitations(message.citations);
+    const toolCalls = mapToolCalls(message.tool_calls);
 
     return {
       id: message.id,
@@ -82,6 +116,7 @@ function mapConversation(apiConversation: BackendConversation): Conversation {
       timestamp: formatTimestamp(message.created_at),
       model: message.role === 'assistant' ? apiConversation.model : undefined,
       citations: citations.length > 0 ? citations : undefined,
+      toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
       feedback: null,
     };
   });
@@ -403,6 +438,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
         conversation.model,
         buildStreamCallbacks(set, conversationId, streamingAssistantId),
         controller.signal,
+        buildChatToolOptions(),
       );
 
       const updatedApiConversation = await fetchConversation(conversationId);
@@ -489,6 +525,27 @@ function buildStreamCallbacks(
   streamingMessageId: string,
 ): StreamCallbacks {
   return {
+    onToolCall: (toolCall) => {
+      const mapped = mapToolCalls([toolCall])[0];
+      if (!mapped) return;
+      set((state) => ({
+        conversations: state.conversations.map((item) =>
+          item.id === conversationId
+            ? {
+                ...item,
+                messages: item.messages.map((msg) =>
+                  msg.id === streamingMessageId
+                    ? {
+                        ...msg,
+                        toolCalls: [...(msg.toolCalls ?? []), mapped],
+                      }
+                    : msg,
+                ),
+              }
+            : item,
+        ),
+      }));
+    },
     onDelta: (delta) => {
       set((state) => ({
         conversations: state.conversations.map((item) =>
@@ -507,6 +564,7 @@ function buildStreamCallbacks(
     },
     onDone: (payload) => {
       const citations = mapCitations(payload.citations);
+      const toolCalls = mapToolCalls(payload.tool_calls);
       set((state) => ({
         conversations: state.conversations.map((item) =>
           item.id === conversationId
@@ -519,6 +577,8 @@ function buildStreamCallbacks(
                         id: payload.message_id || msg.id,
                         content: payload.content || msg.content,
                         citations: citations.length > 0 ? citations : undefined,
+                        toolCalls:
+                          toolCalls.length > 0 ? toolCalls : msg.toolCalls,
                       }
                     : msg,
                 ),
@@ -574,6 +634,7 @@ async function streamRegenerateIntoStore(
       buildStreamCallbacks(set, conversation.id, streamingAssistantId),
       controller.signal,
       userMessageId,
+      buildChatToolOptions(),
     );
 
     const updatedApiConversation = await fetchConversation(conversation.id);

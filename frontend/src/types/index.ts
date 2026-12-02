@@ -275,3 +275,32 @@ export interface UserProfile {
   workspaceSlug: string;
   avatarInitials: string;
 }
+
+// --- AI Tools & Execution ---
+
+export interface WorkspaceTool {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  enabled: boolean;
+  parametersSchema: Record<string, unknown>;
+  config: Record<string, unknown>;
+}
+
+export interface ClientLocationSnapshot {
+  latitude?: number;
+  longitude?: number;
+  accuracy?: number;
+  city?: string;
+  country?: string;
+  timezone?: string;
+}
+
+export interface ToolTestExecutionResult {
+  toolId: string;
+  toolName: string;
+  argumentsSummary: string;
+  durationMs: number;
+  result: Record<string, unknown>;
+}

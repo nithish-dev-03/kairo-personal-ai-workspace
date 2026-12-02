@@ -7,8 +7,9 @@ from sqlalchemy.orm import Session
 
 from kairo_api.ai.chat.pipeline import ChatPipeline
 from kairo_api.ai.embeddings.base import EmbeddingProvider
-from kairo_api.ai.providers.base import ChatProvider
+from kairo_api.ai.providers.base import ChatProvider, ToolExecutor
 from kairo_api.ai.retrieval.pgvector_retriever import PgVectorRetriever
+from kairo_api.ai.tools import ToolExecutionContext, WorkspaceToolSpec, execute_tool
 from kairo_api.errors import AppError
 from kairo_api.models import Conversation, Message
 from kairo_api.repositories import ConversationRepository, Repository
@@ -18,7 +19,9 @@ from kairo_api.schemas import (
     ChatResponse,
     RegenerateRequest,
     TokenUsage,
+    ToolCallBadgeResponse,
 )
+from kairo_api.services.tool_service import ToolService
 
 logger = logging.getLogger("kairo_api.chat")
 
@@ -61,6 +64,29 @@ class ChatService:
             else None
         )
         self.pipeline = ChatPipeline(provider=provider, retriever=retriever)
+        self.tool_service = ToolService(db=db, workspace_id=workspace_id, user_id=user_id)
+
+    def _prepare_tools(
+        self,
+        *,
+        requested_ids: list[str] | None,
+        client_ip: str | None,
+        client_timezone: str | None,
+        client_location: dict | None,
+    ) -> tuple[list[WorkspaceToolSpec], ToolExecutor]:
+        tools = self.tool_service.get_enabled_specs(requested_ids)
+        context = ToolExecutionContext(
+            workspace_id=self.workspace_id,
+            user_id=self.user_id,
+            client_ip=client_ip,
+            client_timezone=client_timezone,
+            client_location=client_location,
+        )
+
+        def executor(tool_id: str, args: dict | None = None):
+            return execute_tool(tool_id, context, args)
+
+        return tools, executor
 
     def _resolve_model(self, conversation: Conversation, requested: str) -> str:
         chosen = requested or conversation.model
@@ -166,6 +192,7 @@ class ChatService:
         input_tokens: int,
         output_tokens: int,
         citations_dicts: list[dict],
+        tool_calls_dicts: list[dict] | None = None,
         replace_messages: list[Message] | None = None,
     ) -> Message:
         if replace_messages:
@@ -180,6 +207,7 @@ class ChatService:
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             citations=citations_dicts,
+            tool_calls=tool_calls_dicts or [],
         )
         self.db.add(assistant_message)
         conversation.model = model
@@ -188,14 +216,51 @@ class ChatService:
         self.db.refresh(assistant_message)
         return assistant_message
 
-    def respond(self, payload: ChatRequest) -> ChatResponse:
+    def _build_chat_response(
+        self,
+        *,
+        assistant_message: Message,
+        model: str,
+        input_tokens: int,
+        output_tokens: int,
+        citations_dicts: list[dict],
+        tool_calls_dicts: list[dict],
+    ) -> ChatResponse:
+        return ChatResponse(
+            message_id=assistant_message.id,
+            role="assistant",
+            content=assistant_message.content,
+            model=model,
+            usage=TokenUsage(
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+            ),
+            citations=[ChatCitation(**c) for c in citations_dicts],
+            tool_calls=[ToolCallBadgeResponse(**tc) for tc in tool_calls_dicts],
+        )
+
+    def respond(
+        self,
+        payload: ChatRequest,
+        *,
+        client_ip: str | None = None,
+    ) -> ChatResponse:
         conversation, history, model = self._prepare_turn(payload)
+        tools, tool_executor = self._prepare_tools(
+            requested_ids=payload.enabled_tools,
+            client_ip=client_ip,
+            client_timezone=payload.client_timezone,
+            client_location=payload.client_location,
+        )
         generated, retrieved = self.pipeline.run(
             model=model,
             query=payload.message,
             history=history,
+            tools=tools,
+            tool_executor=tool_executor,
         )
         citations_dicts = retrieved.to_citations()
+        tool_calls_dicts = list(generated.tool_calls)
         assistant_message = self._persist_assistant_turn(
             conversation=conversation,
             model=generated.model,
@@ -203,6 +268,7 @@ class ChatService:
             input_tokens=generated.input_tokens,
             output_tokens=generated.output_tokens,
             citations_dicts=citations_dicts,
+            tool_calls_dicts=tool_calls_dicts,
         )
 
         logger.info(
@@ -210,26 +276,37 @@ class ChatService:
             extra={"user_id": self.user_id, "code": "CHAT_COMPLETED"},
         )
 
-        return ChatResponse(
-            message_id=assistant_message.id,
-            role="assistant",
-            content=assistant_message.content,
+        return self._build_chat_response(
+            assistant_message=assistant_message,
             model=generated.model,
-            usage=TokenUsage(
-                input_tokens=generated.input_tokens,
-                output_tokens=generated.output_tokens,
-            ),
-            citations=[ChatCitation(**c) for c in citations_dicts],
+            input_tokens=generated.input_tokens,
+            output_tokens=generated.output_tokens,
+            citations_dicts=citations_dicts,
+            tool_calls_dicts=tool_calls_dicts,
         )
 
-    def regenerate(self, payload: RegenerateRequest) -> ChatResponse:
+    def regenerate(
+        self,
+        payload: RegenerateRequest,
+        *,
+        client_ip: str | None = None,
+    ) -> ChatResponse:
         conversation, history, query, model, trailing = self._prepare_regenerate(payload)
+        tools, tool_executor = self._prepare_tools(
+            requested_ids=payload.enabled_tools,
+            client_ip=client_ip,
+            client_timezone=payload.client_timezone,
+            client_location=payload.client_location,
+        )
         generated, retrieved = self.pipeline.run(
             model=model,
             query=query,
             history=history,
+            tools=tools,
+            tool_executor=tool_executor,
         )
         citations_dicts = retrieved.to_citations()
+        tool_calls_dicts = list(generated.tool_calls)
         assistant_message = self._persist_assistant_turn(
             conversation=conversation,
             model=generated.model,
@@ -237,19 +314,17 @@ class ChatService:
             input_tokens=generated.input_tokens,
             output_tokens=generated.output_tokens,
             citations_dicts=citations_dicts,
+            tool_calls_dicts=tool_calls_dicts,
             replace_messages=trailing,
         )
 
-        return ChatResponse(
-            message_id=assistant_message.id,
-            role="assistant",
-            content=assistant_message.content,
+        return self._build_chat_response(
+            assistant_message=assistant_message,
             model=generated.model,
-            usage=TokenUsage(
-                input_tokens=generated.input_tokens,
-                output_tokens=generated.output_tokens,
-            ),
-            citations=[ChatCitation(**c) for c in citations_dicts],
+            input_tokens=generated.input_tokens,
+            output_tokens=generated.output_tokens,
+            citations_dicts=citations_dicts,
+            tool_calls_dicts=tool_calls_dicts,
         )
 
     def _stream_pipeline(
@@ -259,22 +334,30 @@ class ChatService:
         model: str,
         query: str,
         history: list[dict[str, str]],
+        tools: list[WorkspaceToolSpec] | None = None,
+        tool_executor: ToolExecutor | None = None,
         replace_messages: list[Message] | None = None,
     ) -> Iterator[str]:
         chunk_iter, retrieved = self.pipeline.stream(
             model=model,
             query=query,
             history=history,
+            tools=tools,
+            tool_executor=tool_executor,
         )
         citations_dicts = retrieved.to_citations()
 
         def event_stream() -> Iterator[str]:
             parts: list[str] = []
+            tool_calls_dicts: list[dict] = []
             input_tokens = 0
             output_tokens = 0
 
             try:
                 for chunk in chunk_iter:
+                    if chunk.tool_call is not None:
+                        tool_calls_dicts.append(chunk.tool_call)
+                        yield f"data: {json.dumps({'type': 'tool_call', 'tool_call': chunk.tool_call})}\n\n"
                     if chunk.delta:
                         parts.append(chunk.delta)
                         yield f"data: {json.dumps({'type': 'delta', 'content': chunk.delta})}\n\n"
@@ -291,6 +374,7 @@ class ChatService:
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
                     citations_dicts=citations_dicts,
+                    tool_calls_dicts=tool_calls_dicts,
                     replace_messages=replace_messages,
                 )
 
@@ -305,6 +389,7 @@ class ChatService:
                         "output_tokens": output_tokens,
                     },
                     "citations": citations_dicts,
+                    "tool_calls": tool_calls_dicts,
                 }
                 yield f"data: {json.dumps(done_payload)}\n\n"
             except AppError as exc:
@@ -315,21 +400,47 @@ class ChatService:
 
         return event_stream()
 
-    def stream_respond(self, payload: ChatRequest) -> Iterator[str]:
+    def stream_respond(
+        self,
+        payload: ChatRequest,
+        *,
+        client_ip: str | None = None,
+    ) -> Iterator[str]:
         conversation, history, model = self._prepare_turn(payload)
+        tools, tool_executor = self._prepare_tools(
+            requested_ids=payload.enabled_tools,
+            client_ip=client_ip,
+            client_timezone=payload.client_timezone,
+            client_location=payload.client_location,
+        )
         return self._stream_pipeline(
             conversation=conversation,
             model=model,
             query=payload.message,
             history=history,
+            tools=tools,
+            tool_executor=tool_executor,
         )
 
-    def stream_regenerate(self, payload: RegenerateRequest) -> Iterator[str]:
+    def stream_regenerate(
+        self,
+        payload: RegenerateRequest,
+        *,
+        client_ip: str | None = None,
+    ) -> Iterator[str]:
         conversation, history, query, model, trailing = self._prepare_regenerate(payload)
+        tools, tool_executor = self._prepare_tools(
+            requested_ids=payload.enabled_tools,
+            client_ip=client_ip,
+            client_timezone=payload.client_timezone,
+            client_location=payload.client_location,
+        )
         return self._stream_pipeline(
             conversation=conversation,
             model=model,
             query=query,
             history=history,
+            tools=tools,
+            tool_executor=tool_executor,
             replace_messages=trailing,
         )

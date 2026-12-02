@@ -38,6 +38,7 @@ class ConversationRepository:
         input_tokens: int = 0,
         output_tokens: int = 0,
         citations: list[dict] | None = None,
+        tool_calls: list[dict] | None = None,
     ) -> Message:
         message = Message(
             workspace_id=self.workspace_id,
@@ -48,6 +49,7 @@ class ConversationRepository:
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             citations=citations or [],
+            tool_calls=tool_calls or [],
         )
         self.db.add(message)
         self.db.commit()

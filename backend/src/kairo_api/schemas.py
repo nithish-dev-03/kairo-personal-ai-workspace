@@ -259,6 +259,42 @@ class ChatCitation(APIModel):
     confidence: float | None = None
 
 
+class ToolCallBadgeResponse(APIModel):
+    id: str
+    tool_name: str
+    arguments_summary: str = ""
+    duration_ms: int = 0
+
+
+class WorkspaceToolResponse(APIModel):
+    id: str
+    name: str
+    description: str
+    category: str
+    enabled: bool
+    parameters_schema: dict = Field(default_factory=dict)
+    config: dict = Field(default_factory=dict)
+
+
+class WorkspaceToolUpdate(APIModel):
+    enabled: bool | None = None
+    config: dict | None = None
+
+
+class ToolTestRequest(APIModel):
+    args: dict = Field(default_factory=dict)
+    client_timezone: str | None = Field(default=None, max_length=100)
+    client_location: dict | None = None
+
+
+class ToolTestResponse(APIModel):
+    tool_id: str
+    tool_name: str
+    arguments_summary: str
+    duration_ms: int
+    result: dict = Field(default_factory=dict)
+
+
 class MessageResponse(APIModel):
     id: str
     role: Literal["user", "assistant"]
@@ -266,6 +302,7 @@ class MessageResponse(APIModel):
     input_tokens: int = 0
     output_tokens: int = 0
     citations: list[ChatCitation] = Field(default_factory=list)
+    tool_calls: list[ToolCallBadgeResponse] = Field(default_factory=list)
     created_at: datetime
 
 
@@ -283,12 +320,18 @@ class ChatRequest(APIModel):
     conversation_id: str
     message: str = Field(min_length=1, max_length=20_000)
     model: str = ""
+    enabled_tools: list[str] | None = None
+    client_timezone: str | None = Field(default=None, max_length=100)
+    client_location: dict | None = None
 
 
 class RegenerateRequest(APIModel):
     conversation_id: str
     model: str = ""
     user_message_id: str | None = None
+    enabled_tools: list[str] | None = None
+    client_timezone: str | None = Field(default=None, max_length=100)
+    client_location: dict | None = None
 
 
 class TokenUsage(APIModel):
@@ -303,6 +346,7 @@ class ChatResponse(APIModel):
     model: str
     usage: TokenUsage
     citations: list[ChatCitation] = Field(default_factory=list)
+    tool_calls: list[ToolCallBadgeResponse] = Field(default_factory=list)
 
 
 class VoiceTranscribeResponse(APIModel):

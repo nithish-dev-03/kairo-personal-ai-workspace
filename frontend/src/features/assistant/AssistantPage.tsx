@@ -58,13 +58,27 @@ export function AssistantPage() {
   const providerLoaded = useWorkspaceStore((s) => s.providerLoaded);
   const providerLoading = useWorkspaceStore((s) => s.providerLoading);
   const loadProviderSettings = useWorkspaceStore((s) => s.loadProviderSettings);
+  const toolsLoaded = useWorkspaceStore((s) => s.toolsLoaded);
+  const toolsLoading = useWorkspaceStore((s) => s.toolsLoading);
+  const loadTools = useWorkspaceStore((s) => s.loadTools);
 
   useEffect(() => {
     void initialize();
     if (!providerLoaded && !providerLoading) {
       void loadProviderSettings();
     }
-  }, [initialize, loadProviderSettings, providerLoaded, providerLoading]);
+    if (!toolsLoaded && !toolsLoading) {
+      void loadTools();
+    }
+  }, [
+    initialize,
+    loadProviderSettings,
+    providerLoaded,
+    providerLoading,
+    loadTools,
+    toolsLoaded,
+    toolsLoading,
+  ]);
 
   const [showInspector, setShowInspector] = useState(true);
   const [mobileThreadsOpen, setMobileThreadsOpen] = useState(false);
@@ -452,7 +466,7 @@ export function AssistantPage() {
                   <span className="mx-1 h-3.5 w-px bg-border" />
                   <button
                     type="button"
-                    onClick={() => navigate('/integrations')}
+                    onClick={() => navigate('/tools')}
                     className="inline-flex items-center gap-1 rounded px-2 py-1 font-mono text-[11px] text-secondary-foreground hover:bg-surface-hover hover:text-foreground"
                   >
                     <Sliders className="h-3.5 w-3.5 text-primary" />

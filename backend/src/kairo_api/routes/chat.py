@@ -14,6 +14,7 @@ from kairo_api.config import get_settings
 from kairo_api.db import get_db
 from kairo_api.errors import AppError
 from kairo_api.middleware import rate_limiter
+from kairo_api.routes.tools import extract_client_ip
 from kairo_api.schemas import ChatRequest, ChatResponse, RegenerateRequest
 from kairo_api.services import ProviderService
 from kairo_api.services.chat_service import ChatService
@@ -91,7 +92,7 @@ def create_chat_response(
     service: ChatServiceDependency,
 ) -> ChatResponse:
     _enforce_chat_rate_limit(request, user)
-    return service.respond(payload)
+    return service.respond(payload, client_ip=extract_client_ip(request))
 
 
 @chat_router.post("/stream")
@@ -103,7 +104,7 @@ def stream_chat_response(
 ) -> StreamingResponse:
     _enforce_chat_rate_limit(request, user)
     return StreamingResponse(
-        service.stream_respond(payload),
+        service.stream_respond(payload, client_ip=extract_client_ip(request)),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -120,7 +121,7 @@ def regenerate_chat_response(
     service: ChatServiceDependency,
 ) -> ChatResponse:
     _enforce_chat_rate_limit(request, user)
-    return service.regenerate(payload)
+    return service.regenerate(payload, client_ip=extract_client_ip(request))
 
 
 @chat_router.post("/regenerate/stream")
@@ -132,7 +133,7 @@ def stream_regenerate_chat_response(
 ) -> StreamingResponse:
     _enforce_chat_rate_limit(request, user)
     return StreamingResponse(
-        service.stream_regenerate(payload),
+        service.stream_regenerate(payload, client_ip=extract_client_ip(request)),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

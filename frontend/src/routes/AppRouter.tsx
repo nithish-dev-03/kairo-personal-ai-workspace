@@ -15,6 +15,7 @@ import { NotificationsPage } from '@/features/notifications/NotificationsPage';
 import { OnboardingPage } from '@/features/onboarding/OnboardingPage';
 import { SettingsPage } from '@/features/settings/SettingsPage';
 import { TasksPage } from '@/features/tasks/TasksPage';
+import { ToolsPage } from '@/features/tools/ToolsPage';
 import { VoicePage } from '@/features/voice/VoicePage';
 import { WorkflowsPage } from '@/features/workflows/WorkflowsPage';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -87,6 +88,7 @@ export function AppRouter() {
           <Route path="/knowledge" element={<KnowledgePage />} />
           <Route path="/tasks" element={<TasksPage />} />
           <Route path="/workflows" element={<WorkflowsPage />} />
+          <Route path="/tools" element={<ToolsPage />} />
           <Route path="/integrations" element={<IntegrationsPage />} />
           <Route path="/voice" element={<VoicePage />} />
           <Route path="/analytics" element={<AnalyticsPage />} />

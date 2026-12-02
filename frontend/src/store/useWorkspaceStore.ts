@@ -51,19 +51,28 @@ import {
   type BackendTask,
 } from '@/services/tasksApi';
 import { fetchCurrentUser, updateCurrentUser } from '@/services/userApi';
+import {
+  fetchTools,
+  testWorkspaceTool,
+  updateWorkspaceTool,
+  type BackendWorkspaceTool,
+} from '@/services/toolsApi';
 import type { BackendUser } from '@/services/authApi';
 import { useAuthStore } from '@/store/useAuthStore';
 import type {
   AIModelOption,
   AIProviderConfig,
   ChunkStrategy,
+  ClientLocationSnapshot,
   GeminiVoiceOption,
   KnowledgeCollection,
   KnowledgeDocument,
   MemoryRecord,
   NotificationItem,
   TaskItem,
+  ToolTestExecutionResult,
   UserProfile,
+  WorkspaceTool,
 } from '@/types';
 
 export type ModelSection =
@@ -332,6 +341,18 @@ function mapNotification(n: BackendNotification): NotificationItem {
   };
 }
 
+function mapWorkspaceTool(tool: BackendWorkspaceTool): WorkspaceTool {
+  return {
+    id: tool.id,
+    name: tool.name,
+    description: tool.description,
+    category: tool.category,
+    enabled: tool.enabled,
+    parametersSchema: tool.parameters_schema ?? {},
+    config: tool.config ?? {},
+  };
+}
+
 interface WorkspaceState {
   // Layout & UI
   sidebarCollapsed: boolean;
@@ -482,6 +503,22 @@ interface WorkspaceState {
   markNotificationRead: (id: string) => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
   clearNotifications: () => Promise<void>;
+
+  // Workspace Tools
+  workspaceTools: WorkspaceTool[];
+  toolsLoading: boolean;
+  toolsLoaded: boolean;
+  toolsError: string | null;
+  clientLocation: ClientLocationSnapshot | null;
+  browserLocationStatus: 'idle' | 'requesting' | 'granted' | 'denied' | 'unsupported';
+  browserLocationError: string | null;
+  loadTools: () => Promise<void>;
+  toggleTool: (toolId: string, enabled: boolean) => Promise<WorkspaceTool>;
+  runToolTest: (
+    toolId: string,
+    args?: Record<string, unknown>,
+  ) => Promise<ToolTestExecutionResult>;
+  detectBrowserLocation: () => Promise<ClientLocationSnapshot | null>;
 }
 
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
@@ -513,6 +550,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       get().loadMemories(),
       get().loadKnowledge(),
       get().loadNotifications(),
+      get().loadTools(),
     ]);
 
     const rejected = results.find((r) => r.status === 'rejected');
@@ -557,6 +595,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       notifications: [],
       notificationsLoading: false,
       notificationsError: null,
+      workspaceTools: [],
+      toolsLoading: false,
+      toolsLoaded: false,
+      toolsError: null,
+      clientLocation: null,
+      browserLocationStatus: 'idle',
+      browserLocationError: null,
     }),
 
   user: DEFAULT_USER,
@@ -1174,5 +1219,120 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   clearNotifications: async () => {
     await clearNotificationsApi();
     set({ notifications: [] });
+  },
+
+  workspaceTools: [],
+  toolsLoading: false,
+  toolsLoaded: false,
+  toolsError: null,
+  clientLocation: null,
+  browserLocationStatus: 'idle',
+  browserLocationError: null,
+
+  loadTools: async () => {
+    set({ toolsLoading: true, toolsError: null });
+    try {
+      const items = await fetchTools();
+      set({
+        workspaceTools: items.map(mapWorkspaceTool),
+        toolsLoading: false,
+        toolsLoaded: true,
+      });
+    } catch (err) {
+      set({
+        toolsLoading: false,
+        toolsLoaded: true,
+        toolsError: err instanceof Error ? err.message : 'Failed to load workspace tools',
+      });
+    }
+  },
+
+  toggleTool: async (toolId, enabled) => {
+    const previous = get().workspaceTools;
+    set({
+      toolsError: null,
+      workspaceTools: previous.map((tool) =>
+        tool.id === toolId ? { ...tool, enabled } : tool,
+      ),
+    });
+    try {
+      const updated = await updateWorkspaceTool(toolId, { enabled });
+      const mapped = mapWorkspaceTool(updated);
+      set((s) => ({
+        workspaceTools: s.workspaceTools.map((tool) =>
+          tool.id === toolId ? mapped : tool,
+        ),
+        toolsLoaded: true,
+      }));
+      return mapped;
+    } catch (err) {
+      set({
+        workspaceTools: previous,
+        toolsError: err instanceof Error ? err.message : 'Failed to update tool setting',
+      });
+      throw err;
+    }
+  },
+
+  runToolTest: async (toolId, args = {}) => {
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+    const response = await testWorkspaceTool(toolId, {
+      args,
+      client_timezone: timezone,
+      client_location: (get().clientLocation ?? undefined) as
+        | Record<string, unknown>
+        | undefined,
+    });
+    return {
+      toolId: response.tool_id,
+      toolName: response.tool_name,
+      argumentsSummary: response.arguments_summary,
+      durationMs: response.duration_ms,
+      result: response.result,
+    };
+  },
+
+  detectBrowserLocation: async () => {
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.geolocation ||
+      typeof navigator.geolocation.getCurrentPosition !== 'function'
+    ) {
+      set({
+        browserLocationStatus: 'unsupported',
+        browserLocationError: 'Browser geolocation API is unavailable in this environment.',
+      });
+      return null;
+    }
+
+    set({ browserLocationStatus: 'requesting', browserLocationError: null });
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+
+    return new Promise((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          const snapshot: ClientLocationSnapshot = {
+            latitude: Number(position.coords.latitude.toFixed(6)),
+            longitude: Number(position.coords.longitude.toFixed(6)),
+            accuracy: Math.round(position.coords.accuracy),
+            ...(timezone ? { timezone } : {}),
+          };
+          set({
+            clientLocation: snapshot,
+            browserLocationStatus: 'granted',
+            browserLocationError: null,
+          });
+          resolve(snapshot);
+        },
+        (error) => {
+          set({
+            browserLocationStatus: 'denied',
+            browserLocationError: error.message || 'Location permission was denied.',
+          });
+          resolve(null);
+        },
+        { enableHighAccuracy: false, timeout: 10_000, maximumAge: 300_000 },
+      );
+    });
   },
 }));

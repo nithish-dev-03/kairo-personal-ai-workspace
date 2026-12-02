@@ -9,7 +9,8 @@ from google import genai
 from google.genai import types
 from langchain_google_genai import ChatGoogleGenerativeAI
 
-from kairo_api.ai.providers.base import GeneratedMessage, StreamChunk
+from kairo_api.ai.providers.base import GeneratedMessage, StreamChunk, ToolExecutor
+from kairo_api.ai.tools.registry import WorkspaceToolSpec
 from kairo_api.config import get_settings
 from kairo_api.errors import AppError
 
@@ -123,12 +124,143 @@ class GeminiChatProvider:
             max_retries=0,
         )
 
+    def _stream_with_tools(
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, str]],
+        tools: list[WorkspaceToolSpec],
+        tool_executor: ToolExecutor,
+    ) -> Iterator[StreamChunk]:
+        settings = get_settings()
+        timeout_ms = int(settings.gemini_request_timeout_seconds * 1000)
+        client = genai.Client(
+            api_key=self.api_key,
+            http_options=types.HttpOptions(timeout=timeout_ms),
+        )
+
+        system_parts = [
+            msg["content"]
+            for msg in messages
+            if msg.get("role") == "system" and msg.get("content")
+        ]
+        contents: list[types.Content] = []
+        for msg in messages:
+            role = msg.get("role")
+            text = msg.get("content", "")
+            if role == "system" or not text:
+                continue
+            gemini_role = "model" if role == "assistant" else "user"
+            contents.append(
+                types.Content(
+                    role=gemini_role,
+                    parts=[types.Part.from_text(text=text)],
+                )
+            )
+
+        declarations = [
+            types.FunctionDeclaration(
+                name=tool.id,
+                description=tool.description,
+                parameters_json_schema=tool.parameters_schema,
+            )
+            for tool in tools
+        ]
+        config = types.GenerateContentConfig(
+            system_instruction="\n\n".join(system_parts) if system_parts else None,
+            temperature=0.2,
+            tools=[types.Tool(function_declarations=declarations)],
+        )
+
+        total_in = 0
+        total_out = 0
+        max_rounds = 4
+
+        try:
+            for _ in range(max_rounds):
+                pending_calls = []
+                model_parts: list[types.Part] = []
+                round_in = 0
+                round_out = 0
+
+                for chunk in client.models.generate_content_stream(
+                    model=model,
+                    contents=contents,
+                    config=config,
+                ):
+                    usage = getattr(chunk, "usage_metadata", None)
+                    if usage is not None:
+                        round_in = int(getattr(usage, "prompt_token_count", 0) or 0)
+                        round_out = int(getattr(usage, "candidates_token_count", 0) or 0)
+
+                    candidates = getattr(chunk, "candidates", None) or []
+                    if candidates and candidates[0].content and candidates[0].content.parts:
+                        for part in candidates[0].content.parts:
+                            if getattr(part, "thought", False):
+                                continue
+                            fn_call = getattr(part, "function_call", None)
+                            if fn_call is not None:
+                                pending_calls.append(fn_call)
+                                model_parts.append(part)
+                            elif getattr(part, "text", None):
+                                model_parts.append(part)
+                                yield StreamChunk(delta=part.text, model=model)
+                    elif getattr(chunk, "text", None):
+                        yield StreamChunk(delta=chunk.text, model=model)
+
+                total_in += round_in
+                total_out += round_out
+
+                if not pending_calls:
+                    yield StreamChunk(
+                        delta="",
+                        model=model,
+                        input_tokens=total_in,
+                        output_tokens=total_out,
+                    )
+                    return
+
+                contents.append(types.Content(role="model", parts=model_parts))
+                response_parts: list[types.Part] = []
+                for call in pending_calls:
+                    fn_name = str(getattr(call, "name", "") or "")
+                    fn_args = dict(getattr(call, "args", None) or {})
+                    trace = tool_executor(fn_name, fn_args)
+                    yield StreamChunk(
+                        delta="",
+                        model=model,
+                        tool_call=trace.to_dict(),
+                    )
+                    response_parts.append(
+                        types.Part.from_function_response(
+                            name=fn_name,
+                            response=trace.result,
+                        )
+                    )
+                contents.append(types.Content(role="user", parts=response_parts))
+        except AppError:
+            raise
+        except Exception as exc:
+            logger.warning("Gemini tool stream error", extra={"code": "GEMINI_TOOL_STREAM_ERROR"})
+            raise _map_provider_exception(exc) from exc
+
     def stream(
         self,
         *,
         model: str,
         messages: list[dict[str, str]],
+        tools: list[WorkspaceToolSpec] | None = None,
+        tool_executor: ToolExecutor | None = None,
     ) -> Iterator[StreamChunk]:
+        if tools and tool_executor is not None:
+            yield from self._stream_with_tools(
+                model=model,
+                messages=messages,
+                tools=tools,
+                tool_executor=tool_executor,
+            )
+            return
+
         chat_model = self._build_client(model)
         try:
             for chunk in chat_model.stream(messages):
@@ -154,12 +286,22 @@ class GeminiChatProvider:
         *,
         model: str,
         messages: list[dict[str, str]],
+        tools: list[WorkspaceToolSpec] | None = None,
+        tool_executor: ToolExecutor | None = None,
     ) -> GeneratedMessage:
         parts: list[str] = []
         input_tokens = 0
         output_tokens = 0
+        tool_calls: list[dict] = []
 
-        for chunk in self.stream(model=model, messages=messages):
+        for chunk in self.stream(
+            model=model,
+            messages=messages,
+            tools=tools,
+            tool_executor=tool_executor,
+        ):
+            if chunk.tool_call:
+                tool_calls.append(chunk.tool_call)
             if chunk.delta:
                 parts.append(chunk.delta)
             if chunk.input_tokens:
@@ -172,6 +314,7 @@ class GeminiChatProvider:
             model=model,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+            tool_calls=tool_calls,
         )
 
     def transcribe_audio(

@@ -29,6 +29,7 @@ from kairo_api.schemas import (
     NotificationReadResponse,
     NotificationResponse,
     Page,
+    ToolCallBadgeResponse,
 )
 from kairo_api.services import (
     CollectionService,
@@ -86,6 +87,7 @@ def _message_response(msg: Message) -> MessageResponse:
         input_tokens=msg.input_tokens,
         output_tokens=msg.output_tokens,
         citations=[ChatCitation(**c) for c in (msg.citations or [])],
+        tool_calls=[ToolCallBadgeResponse(**tc) for tc in (msg.tool_calls or [])],
         created_at=msg.created_at,
     )
 

@@ -1,6 +1,18 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bot, FileText, PanelRightClose, Search, Sliders } from 'lucide-react';
+import {
+  Bot,
+  CloudSun,
+  Compass,
+  FileText,
+  MapPin,
+  PanelRightClose,
+  Search,
+  Sliders,
+  Wrench,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
 import { useAssistantStore } from '@/store/useAssistantStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
@@ -18,9 +30,31 @@ export function ContextInspectorPanel({
   const memories = useWorkspaceStore((s) => s.memories);
   const documents = useWorkspaceStore((s) => s.documents);
   const provider = useWorkspaceStore((s) => s.provider);
+  const workspaceTools = useWorkspaceStore((s) => s.workspaceTools);
+  const toolsLoading = useWorkspaceStore((s) => s.toolsLoading);
+  const toolsLoaded = useWorkspaceStore((s) => s.toolsLoaded);
+  const clientLocation = useWorkspaceStore((s) => s.clientLocation);
+  const loadTools = useWorkspaceStore((s) => s.loadTools);
+  const toggleTool = useWorkspaceStore((s) => s.toggleTool);
+  const detectBrowserLocation = useWorkspaceStore((s) => s.detectBrowserLocation);
   const conversations = useAssistantStore((s) => s.conversations);
   const activeConversationId = useAssistantStore((s) => s.activeConversationId);
   const [tab, setTab] = useState<'memories' | 'sources' | 'tools'>('memories');
+
+  useEffect(() => {
+    if (tab === 'tools' && !toolsLoaded && !toolsLoading) {
+      void loadTools();
+    }
+  }, [tab, toolsLoaded, toolsLoading, loadTools]);
+
+  async function handleToggleTool(toolId: string, enabled: boolean) {
+    try {
+      const updated = await toggleTool(toolId, enabled);
+      toast.success(`${updated.name} ${updated.enabled ? 'enabled' : 'disabled'}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to update tool');
+    }
+  }
 
   const activeConv = conversations.find((c) => c.id === activeConversationId);
   const latestAssistant = activeConv?.messages
@@ -214,27 +248,127 @@ export function ContextInspectorPanel({
           )}
 
           {tab === 'tools' && (
-            <div className="rounded-lg border border-border-subtle bg-surface p-3 space-y-2">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                Active Retrieval Capabilities
-              </span>
-              <div className="rounded-md bg-surface-elevated p-2.5 space-y-1">
+            <div className="space-y-3">
+              <div className="rounded-lg border border-border-subtle bg-surface p-3 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-foreground">pgvector Memory Search</span>
-                  <span className="font-mono text-[10px] text-primary">enabled</span>
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                    Function Calling Tools
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/tools')}
+                    className="inline-flex items-center gap-1 text-[10px] font-medium text-primary hover:underline"
+                  >
+                    <Wrench className="h-3 w-3" />
+                    <span>Manage</span>
+                  </button>
                 </div>
-                <p className="font-mono text-[10px] text-muted-foreground">
-                  Scoping: user + workspace
-                </p>
+
+                {toolsLoading && workspaceTools.length === 0 ? (
+                  <p className="py-2 text-center font-mono text-[11px] text-muted-foreground">
+                    Loading workspace tools...
+                  </p>
+                ) : workspaceTools.length === 0 ? (
+                  <p className="py-2 text-center font-mono text-[11px] text-muted-foreground">
+                    No workspace tools registered.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {workspaceTools.map((tool) => (
+                      <label
+                        key={tool.id}
+                        htmlFor={`inspector-tool-${tool.id}`}
+                        className="flex cursor-pointer items-start gap-2.5 rounded-md bg-surface-elevated p-2.5 transition-colors hover:bg-surface-elevated/80"
+                      >
+                        <Checkbox
+                          id={`inspector-tool-${tool.id}`}
+                          checked={tool.enabled}
+                          onCheckedChange={(checked) =>
+                            void handleToggleTool(tool.id, checked === true)
+                          }
+                          aria-label={tool.name}
+                          className="mt-0.5"
+                        />
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">
+                              {tool.id === 'get_current_location' ? (
+                                <Compass className="h-3 w-3 shrink-0 text-primary" />
+                              ) : tool.id === 'get_current_weather' ? (
+                                <CloudSun className="h-3 w-3 shrink-0 text-primary" />
+                              ) : (
+                                <Wrench className="h-3 w-3 shrink-0 text-primary" />
+                              )}
+                              <span className="truncate">{tool.name}</span>
+                            </span>
+                            <span
+                              className={cn(
+                                'font-mono text-[10px]',
+                                tool.enabled ? 'text-primary' : 'text-muted-foreground',
+                              )}
+                            >
+                              {tool.enabled ? 'enabled' : 'off'}
+                            </span>
+                          </div>
+                          <p className="font-mono text-[10px] text-muted-foreground">
+                            {tool.id}
+                          </p>
+                          <p className="line-clamp-2 text-[11px] leading-snug text-secondary-foreground">
+                            {tool.description}
+                          </p>
+                        </div>
+                      </label>
+                    ))}
+                  </div>
+                )}
+
+                {workspaceTools.some((t) => t.id === 'get_current_location' && t.enabled) && (
+                  <div className="flex items-center justify-between gap-2 rounded-md border border-border-subtle bg-background/60 px-2.5 py-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <MapPin className="h-3.5 w-3.5 shrink-0 text-primary" />
+                      <span className="truncate font-mono text-[10px] text-secondary-foreground">
+                        {clientLocation?.latitude !== undefined
+                          ? `GPS: ${clientLocation.latitude}, ${clientLocation.longitude}`
+                          : 'IP + timezone fallback'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void detectBrowserLocation()}
+                      className="shrink-0 font-mono text-[10px] text-primary hover:underline"
+                    >
+                      Sync GPS
+                    </button>
+                  </div>
+                )}
               </div>
-              <div className="rounded-md bg-surface-elevated p-2.5 space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-foreground">Knowledge Chunk RAG</span>
-                  <span className="font-mono text-[10px] text-primary">enabled</span>
+
+              <div className="rounded-lg border border-border-subtle bg-surface p-3 space-y-2">
+                <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                  Active Retrieval Capabilities
+                </span>
+                <div className="rounded-md bg-surface-elevated p-2.5 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-foreground">
+                      pgvector Memory Search
+                    </span>
+                    <span className="font-mono text-[10px] text-primary">enabled</span>
+                  </div>
+                  <p className="font-mono text-[10px] text-muted-foreground">
+                    Scoping: user + workspace
+                  </p>
                 </div>
-                <p className="font-mono text-[10px] text-muted-foreground">
-                  {documents.length} workspace document(s)
-                </p>
+                <div className="rounded-md bg-surface-elevated p-2.5 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-foreground">
+                      Knowledge Chunk RAG
+                    </span>
+                    <span className="font-mono text-[10px] text-primary">enabled</span>
+                  </div>
+                  <p className="font-mono text-[10px] text-muted-foreground">
+                    {documents.length} workspace document(s)
+                  </p>
+                </div>
               </div>
             </div>
           )}

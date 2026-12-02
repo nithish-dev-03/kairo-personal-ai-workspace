@@ -193,6 +193,7 @@ class Message(WorkspaceScoped):
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
     citations: Mapped[list[dict]] = mapped_column(JSON, default=list)
+    tool_calls: Mapped[list[dict]] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
 
 
@@ -269,3 +270,17 @@ class Notification(WorkspaceScoped):
     read: Mapped[bool] = mapped_column(Boolean, default=False)
     action_route: Mapped[str | None] = mapped_column(String(120), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class WorkspaceTool(WorkspaceScoped):
+    __tablename__ = "workspace_tools"
+    __table_args__ = (
+        UniqueConstraint("user_id", "tool_key", name="uq_workspace_tools_user_key"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    tool_key: Mapped[str] = mapped_column(String(80), index=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)

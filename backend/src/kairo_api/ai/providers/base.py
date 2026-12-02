@@ -1,6 +1,10 @@
-from collections.abc import Iterator
-from dataclasses import dataclass
-from typing import Protocol
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from kairo_api.ai.tools.registry import ToolExecutionTrace, WorkspaceToolSpec
+
+ToolExecutor = Callable[[str, dict[str, Any] | None], ToolExecutionTrace]
 
 
 @dataclass(slots=True)
@@ -9,6 +13,7 @@ class GeneratedMessage:
     model: str
     input_tokens: int = 0
     output_tokens: int = 0
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -17,6 +22,7 @@ class StreamChunk:
     model: str
     input_tokens: int = 0
     output_tokens: int = 0
+    tool_call: dict[str, Any] | None = None
 
 
 class ChatProvider(Protocol):
@@ -25,6 +31,8 @@ class ChatProvider(Protocol):
         *,
         model: str,
         messages: list[dict[str, str]],
+        tools: list[WorkspaceToolSpec] | None = None,
+        tool_executor: ToolExecutor | None = None,
     ) -> GeneratedMessage:
         """Generate a complete assistant response."""
         ...
@@ -34,6 +42,8 @@ class ChatProvider(Protocol):
         *,
         model: str,
         messages: list[dict[str, str]],
+        tools: list[WorkspaceToolSpec] | None = None,
+        tool_executor: ToolExecutor | None = None,
     ) -> Iterator[StreamChunk]:
         """Stream assistant response chunks."""
         ...
