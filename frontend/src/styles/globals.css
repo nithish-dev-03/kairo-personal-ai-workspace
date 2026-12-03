@@ -41,9 +41,9 @@
   body {
     background-color: var(--background);
     background-image:
-      radial-gradient(52% 44% at 8% 8%, rgba(56, 189, 248, 0.08) 0%, transparent 72%),
-      radial-gradient(48% 46% at 92% 14%, rgba(139, 92, 246, 0.10) 0%, transparent 74%),
-      radial-gradient(50% 42% at 62% 94%, rgba(52, 211, 153, 0.06) 0%, transparent 74%);
+      radial-gradient(52% 44% at 8% 8%, color-mix(in srgb, var(--info) 9%, transparent) 0%, transparent 72%),
+      radial-gradient(48% 46% at 92% 14%, color-mix(in srgb, var(--primary) 11%, transparent) 0%, transparent 74%),
+      radial-gradient(50% 42% at 62% 94%, color-mix(in srgb, var(--success) 6%, transparent) 0%, transparent 74%);
     background-attachment: fixed;
     color: var(--foreground);
     font-family: 'Geist Variable', 'Geist', system-ui, -apple-system, sans-serif;
@@ -124,9 +124,9 @@
 
   .kairo-hero-violet {
     background:
-      radial-gradient(80% 85% at 12% 10%, rgba(56, 189, 248, 0.18) 0%, transparent 60%),
-      radial-gradient(85% 90% at 88% 85%, rgba(139, 92, 246, 0.34) 0%, transparent 65%),
-      linear-gradient(145deg, rgba(30, 27, 75, 0.84) 0%, rgba(44, 29, 98, 0.76) 48%, rgba(20, 22, 42, 0.88) 100%);
+      radial-gradient(80% 85% at 12% 10%, color-mix(in srgb, var(--info) 18%, transparent) 0%, transparent 60%),
+      radial-gradient(85% 90% at 88% 85%, color-mix(in srgb, var(--primary) 34%, transparent) 0%, transparent 65%),
+      linear-gradient(145deg, color-mix(in srgb, var(--primary) 28%, var(--background)) 0%, color-mix(in srgb, var(--primary) 36%, var(--background)) 48%, rgba(20, 22, 42, 0.88) 100%);
     backdrop-filter: blur(24px) saturate(150%);
     -webkit-backdrop-filter: blur(24px) saturate(150%);
     border-color: rgba(255, 255, 255, 0.16);
@@ -136,21 +136,21 @@
   }
 
   .kairo-violet-cta {
-    background: linear-gradient(135deg, #8b5cf6 0%, #6d4aff 55%, #4f46e5 100%);
+    background: linear-gradient(135deg, var(--primary) 0%, var(--primary-hover) 55%, color-mix(in srgb, var(--primary) 75%, #1e1b4b) 100%);
     box-shadow:
       inset 0 1px 0 0 rgba(255, 255, 255, 0.25),
-      0 6px 20px -4px rgba(99, 102, 241, 0.42);
+      0 6px 20px -4px color-mix(in srgb, var(--primary) 45%, transparent);
   }
 
   .kairo-violet-cta:hover {
-    background: linear-gradient(135deg, #9d74f7 0%, #7c5cff 55%, #6366f1 100%);
+    background: linear-gradient(135deg, var(--primary-hover) 0%, var(--primary) 55%, color-mix(in srgb, var(--primary) 82%, #312e81) 100%);
     box-shadow:
       inset 0 1px 0 0 rgba(255, 255, 255, 0.3),
-      0 8px 24px -4px rgba(99, 102, 241, 0.55);
+      0 8px 24px -4px color-mix(in srgb, var(--primary) 58%, transparent);
   }
 }
 
-/* Reduced motion preference support */
+/* Reduced motion preference support (OS setting or user toggle in Settings -> Appearance) */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -160,6 +160,19 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+:root[data-reduced-motion='true'] *,
+:root[data-reduced-motion='true'] *::before,
+:root[data-reduced-motion='true'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+:root[data-density='compact'] main {
+  font-size: 13px;
 }
 
 /* Dot grid pattern used in Auth showcase and Workflow/Memory canvases */

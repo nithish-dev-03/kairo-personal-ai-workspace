@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Bell,
@@ -9,8 +9,12 @@ import {
   EyeOff,
   KeyRound,
   Loader2,
+  Lock,
+  LogOut,
   Palette,
+  Plug,
   RefreshCw,
+  RotateCcw,
   Settings,
   Shield,
   Sliders,
@@ -39,8 +43,19 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
+import {
+  applyWorkspaceThemeColors,
+  DEFAULT_THEME_COLORS,
+  THEME_COLOR_PRESETS,
+  type WorkspaceThemeColors,
+} from '@/lib/theme';
 import { synthesizeVoiceSpeech } from '@/services/voiceApi';
-import { useWorkspaceStore, type ModelSection } from '@/store/useWorkspaceStore';
+import { useAuthStore } from '@/store/useAuthStore';
+import {
+  useWorkspaceStore,
+  type DefaultDecayCurve,
+  type ModelSection,
+} from '@/store/useWorkspaceStore';
 import type { AIModelId } from '@/types';
 
 type SettingsSection =
@@ -62,12 +77,40 @@ const SECTIONS: Array<{ id: SettingsSection; label: string; icon: typeof User }>
   { id: 'appearance', label: 'Appearance', icon: Palette },
 ];
 
+const MODEL_SECTION_ROWS: Array<{ id: ModelSection; label: string }> = [
+  { id: 'assistant', label: 'AI Assistant (Text Chat)' },
+  { id: 'transcribe', label: 'Speech Transcribe (Audio Input)' },
+  { id: 'tts', label: 'Text-to-Speech (Speaker Output)' },
+  { id: 'voice', label: 'Voice Interface' },
+  { id: 'dashboard', label: 'Dashboard Quick Prompt' },
+  { id: 'knowledge', label: 'Knowledge Base (RAG)' },
+  { id: 'workflows', label: 'Workflows Pipeline' },
+];
+
+function formatTimestamp(iso?: string | null): string {
+  if (!iso) return 'Never';
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  return parsed.toLocaleString();
+}
+
 export function SettingsPage() {
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab = (searchParams.get('tab') as SettingsSection) || 'profile';
+  const tabParam = searchParams.get('tab') as SettingsSection | null;
   const [activeSection, setActiveSection] = useState<SettingsSection>(
-    SECTIONS.some((s) => s.id === initialTab) ? initialTab : 'profile'
+    tabParam && SECTIONS.some((s) => s.id === tabParam) ? tabParam : 'profile',
   );
+
+  useEffect(() => {
+    if (tabParam && SECTIONS.some((s) => s.id === tabParam) && tabParam !== activeSection) {
+      setActiveSection(tabParam);
+    }
+  }, [tabParam, activeSection]);
+
+  const authUser = useAuthStore((s) => s.user);
+  const initializeAuth = useAuthStore((s) => s.initializeAuth);
+  const logout = useAuthStore((s) => s.logout);
 
   const user = useWorkspaceStore((s) => s.user);
   const updateUserProfile = useWorkspaceStore((s) => s.updateUserProfile);
@@ -80,23 +123,61 @@ export function SettingsPage() {
   const testProvider = useWorkspaceStore((s) => s.testProvider);
   const preferences = useWorkspaceStore((s) => s.preferences);
   const updatePreferences = useWorkspaceStore((s) => s.updatePreferences);
+  const resetPreferences = useWorkspaceStore((s) => s.resetPreferences);
+  const sectionModels = useWorkspaceStore((s) => s.sectionModels);
   const getSectionModel = useWorkspaceStore((s) => s.getSectionModel);
   const setSectionModel = useWorkspaceStore((s) => s.setSectionModel);
+  const resetSectionModels = useWorkspaceStore((s) => s.resetSectionModels);
   const availableVoices = useWorkspaceStore((s) => s.availableVoices);
   const voicesLoading = useWorkspaceStore((s) => s.voicesLoading);
   const voicesLoaded = useWorkspaceStore((s) => s.voicesLoaded);
   const ttsVoice = useWorkspaceStore((s) => s.ttsVoice);
   const setTtsVoice = useWorkspaceStore((s) => s.setTtsVoice);
   const loadAvailableVoices = useWorkspaceStore((s) => s.loadAvailableVoices);
-  useWorkspaceStore((s) => s.sectionModels);
+  const memories = useWorkspaceStore((s) => s.memories);
+  const reindexMemories = useWorkspaceStore((s) => s.reindexMemories);
+  const githubDetail = useWorkspaceStore((s) => s.githubDetail);
+  const integrationsOverview = useWorkspaceStore((s) => s.integrationsOverview);
+  const notifications = useWorkspaceStore((s) => s.notifications);
+  const markAllNotificationsRead = useWorkspaceStore((s) => s.markAllNotificationsRead);
+  const clearNotifications = useWorkspaceStore((s) => s.clearNotifications);
+  const sidebarCollapsed = useWorkspaceStore((s) => s.sidebarCollapsed);
+  const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
 
-  // Dynamic TTS Voice filters & preview
+  // Voice & TTS preview
   const [voiceLanguageFilter, setVoiceLanguageFilter] = useState('en-US');
   const [voiceSearchQuery, setVoiceSearchQuery] = useState('');
   const [voicePreviewLoading, setVoicePreviewLoading] = useState(false);
   const [voicePreviewPlaying, setVoicePreviewPlaying] = useState(false);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewUrlRef = useRef<string | null>(null);
+
+  // Profile form state (synced when hydrated user arrives)
+  const [nameDraft, setNameDraft] = useState(user.name);
+  const [roleDraft, setRoleDraft] = useState(user.role);
+  const [wsDraft, setWsDraft] = useState(user.workspaceName);
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  // Provider API key dialog & expansion
+  const [keyModalOpen, setKeyModalOpen] = useState(false);
+  const [newKeyInput, setNewKeyInput] = useState('');
+  const [showKeyInput, setShowKeyInput] = useState(false);
+  const [removeKeyConfirmOpen, setRemoveKeyConfirmOpen] = useState(false);
+  const [showAllModels, setShowAllModels] = useState(false);
+
+  // Memory & Security actions
+  const [reindexingMemories, setReindexingMemories] = useState(false);
+  const [refreshingSession, setRefreshingSession] = useState(false);
+
+  useEffect(() => {
+    setNameDraft(user.name);
+    setRoleDraft(user.role);
+    setWsDraft(user.workspaceName);
+  }, [user.name, user.role, user.workspaceName]);
+
+  useEffect(() => {
+    void loadProviderSettings();
+  }, [loadProviderSettings]);
 
   useEffect(() => {
     if (
@@ -167,31 +248,18 @@ export function SettingsPage() {
     }
   }
 
-  // Profile local draft
-  const [nameDraft, setNameDraft] = useState(user.name);
-  const [roleDraft, setRoleDraft] = useState(user.role);
-  const [wsDraft, setWsDraft] = useState(user.workspaceName);
-
-  // Provider API key dialog
-  const [keyModalOpen, setKeyModalOpen] = useState(false);
-  const [newKeyInput, setNewKeyInput] = useState('');
-  const [showKeyInput, setShowKeyInput] = useState(false);
-  const [removeKeyConfirmOpen, setRemoveKeyConfirmOpen] = useState(false);
-
-  // Local demo toggles for security/memory
-  const [twoFactorEnabled, setTwoFactorEnabled] = useState(true);
-  const [defaultDecay, setDefaultDecay] = useState('logarithmic');
-
-  useEffect(() => {
-    void loadProviderSettings();
-  }, [loadProviderSettings]);
-
   function selectSection(sec: SettingsSection) {
     setActiveSection(sec);
     setSearchParams({ tab: sec });
   }
 
+  const profileDirty =
+    nameDraft !== user.name ||
+    roleDraft !== user.role ||
+    wsDraft !== user.workspaceName;
+
   async function handleSaveProfile() {
+    setSavingProfile(true);
     try {
       await updateUserProfile({
         name: nameDraft.trim() || user.name,
@@ -201,11 +269,13 @@ export function SettingsPage() {
       toast.success('Profile settings updated');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Unable to update profile');
+    } finally {
+      setSavingProfile(false);
     }
   }
 
   async function handleSaveKey() {
-    if (newKeyInput.trim().length < 8) {
+    if (newKeyInput.trim().length < 20) {
       toast.error('Enter a valid Google API key');
       return;
     }
@@ -228,13 +298,54 @@ export function SettingsPage() {
     }
   }
 
+  async function handleReindexMemories() {
+    setReindexingMemories(true);
+    try {
+      const res = await reindexMemories(true);
+      toast.success(`Reindexed ${res.reindexed} of ${res.total} memory vector(s)`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to reindex memories');
+    } finally {
+      setReindexingMemories(false);
+    }
+  }
+
+  async function handleRefreshSession() {
+    setRefreshingSession(true);
+    try {
+      await initializeAuth();
+      toast.success('Authenticated session refreshed');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to refresh session');
+    } finally {
+      setRefreshingSession(false);
+    }
+  }
+
+  const embeddedMemoriesCount = useMemo(
+    () => memories.filter((m) => m.dimensions > 0).length,
+    [memories],
+  );
+  const activeMemoryCategoriesCount = useMemo(
+    () => new Set(memories.map((m) => m.category)).size,
+    [memories],
+  );
+  const unreadNotificationsCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications],
+  );
+  const githubSummary = githubDetail?.integration ?? integrationsOverview?.github;
+  const githubConnected = githubSummary?.connection_status === 'connected';
+  const overrideCount = Object.keys(sectionModels).length;
+  const visibleModels = showAllModels ? availableModels : availableModels.slice(0, 8);
+
   return (
     <PageContainer>
       <PageHeader
         eyebrow="Workspace Configuration"
         eyebrowIcon={<Settings className="h-3.5 w-3.5" />}
         title="Settings"
-        description="Manage profile details, AI providers, memory retention, security, and workspace preferences."
+        description="Manage profile details, AI providers, memory retention, security, notifications, and workspace preferences."
       />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
@@ -252,14 +363,33 @@ export function SettingsPage() {
                 type="button"
                 onClick={() => selectSection(sec.id)}
                 className={cn(
-                  'flex items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-[13px] transition-colors text-left',
+                  'flex items-center justify-between gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-[13px] transition-colors text-left',
                   active
                     ? 'bg-primary-muted text-primary font-medium'
-                    : 'text-secondary-foreground hover:bg-surface-hover hover:text-foreground'
+                    : 'text-secondary-foreground hover:bg-surface-hover hover:text-foreground',
                 )}
               >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span>{sec.label}</span>
+                <span className="flex items-center gap-2.5">
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span>{sec.label}</span>
+                </span>
+                {sec.id === 'providers' && (
+                  <span
+                    className={cn(
+                      'h-2 w-2 rounded-full shrink-0',
+                      provider.status === 'connected'
+                        ? 'bg-success'
+                        : provider.status === 'error'
+                          ? 'bg-destructive'
+                          : 'bg-warning',
+                    )}
+                  />
+                )}
+                {sec.id === 'notifications' && unreadNotificationsCount > 0 && (
+                  <span className="rounded-full bg-primary/20 px-1.5 py-0.5 font-mono text-[10px] text-primary">
+                    {unreadNotificationsCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -267,14 +397,28 @@ export function SettingsPage() {
 
         {/* Right Settings Panel */}
         <div className="lg:col-span-9 space-y-6">
+          {/* 1. PROFILE */}
           {activeSection === 'profile' && (
             <Card className="bg-sidebar p-6 space-y-5">
-              <div>
-                <h2 className="text-lg font-medium text-foreground">Profile Settings</h2>
-                <p className="text-xs text-secondary-foreground">
-                  Update your workspace display identity and role metadata.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border-subtle pb-4">
+                <div className="flex items-center gap-3.5">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary/20 border border-primary/40 text-sm font-semibold text-primary">
+                    {user.avatarInitials}
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-medium text-foreground">Profile Settings</h2>
+                    <p className="text-xs text-secondary-foreground">
+                      Update your display identity and workspace metadata.
+                    </p>
+                  </div>
+                </div>
+                {user.workspaceSlug && (
+                  <Badge variant="elevated" className="font-mono text-[11px]">
+                    slug: {user.workspaceSlug}
+                  </Badge>
+                )}
               </div>
+
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label htmlFor="set-name">Full Name</Label>
@@ -311,139 +455,212 @@ export function SettingsPage() {
                   />
                 </div>
               </div>
-              <div className="flex justify-end">
-                <Button onClick={handleSaveProfile}>Save Profile</Button>
+
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={!profileDirty || savingProfile}
+                  onClick={() => {
+                    setNameDraft(user.name);
+                    setRoleDraft(user.role);
+                    setWsDraft(user.workspaceName);
+                  }}
+                >
+                  Reset
+                </Button>
+                <Button
+                  type="button"
+                  disabled={savingProfile || !profileDirty}
+                  onClick={() => void handleSaveProfile()}
+                >
+                  {savingProfile && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <span>Save Profile</span>
+                </Button>
               </div>
             </Card>
           )}
 
+          {/* 2. AI PROVIDERS & EXTERNAL CONNECTORS */}
           {activeSection === 'providers' && (
-            <Card className="bg-sidebar p-6 space-y-5">
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border-subtle pb-4">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-lg font-medium text-foreground">
-                      Google Gemini Provider
-                    </h2>
-                    <StatusBadge
-                      label={provider.status}
-                      tone={
-                        provider.status === 'connected'
-                          ? 'success'
-                          : provider.status === 'error'
-                            ? 'destructive'
-                            : provider.status === 'validating'
-                              ? 'warning'
-                              : 'neutral'
-                      }
-                      pulse={provider.status === 'validating'}
-                    />
-                  </div>
-                  <p className="mt-1 text-xs text-secondary-foreground">
-                    Your key is encrypted and stored by the backend. It is never returned to the browser.
-                  </p>
-                </div>
-              </div>
-
-              {provider.status === 'error' && provider.errorMessage && (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2.5 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
-                >
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>{provider.errorMessage}</span>
-                </div>
-              )}
-
-              <div className="rounded-xl border border-border-subtle bg-surface p-4 space-y-4">
-                <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div className="space-y-5">
+              <Card className="bg-sidebar p-6 space-y-5">
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border-subtle pb-4">
                   <div>
-                    <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                      Stored API Key
-                    </span>
-                    <p className="mt-1 font-mono text-sm text-foreground">
-                      {provider.maskedKey ?? 'No key configured'}
-                    </p>
-                    <p className="mt-0.5 font-mono text-[11px] text-secondary-foreground">
-                      Last validated: {provider.lastValidatedAt ?? 'Never'}
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-lg font-medium text-foreground">
+                        Google Gemini Provider
+                      </h2>
+                      <StatusBadge
+                        label={provider.status}
+                        tone={
+                          provider.status === 'connected'
+                            ? 'success'
+                            : provider.status === 'error'
+                              ? 'destructive'
+                              : provider.status === 'validating'
+                                ? 'warning'
+                                : 'neutral'
+                        }
+                        pulse={provider.status === 'validating'}
+                      />
+                    </div>
+                    <p className="mt-1 text-xs text-secondary-foreground">
+                      Your key is encrypted and stored by the backend. It is never returned to the browser.
                     </p>
                   </div>
+                </div>
 
+                {provider.status === 'error' && provider.errorMessage && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2.5 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+                  >
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>{provider.errorMessage}</span>
+                  </div>
+                )}
+
+                <div className="rounded-xl border border-border-subtle bg-surface p-4 space-y-4">
+                  <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                    <div>
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                        Stored API Key
+                      </span>
+                      <p className="mt-1 font-mono text-sm text-foreground">
+                        {provider.maskedKey ?? 'No key configured'}
+                      </p>
+                      <p className="mt-0.5 font-mono text-[11px] text-secondary-foreground">
+                        Last validated: {formatTimestamp(provider.lastValidatedAt)}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => setKeyModalOpen(true)}
+                      >
+                        {provider.maskedKey ? 'Replace Key' : 'Add API Key'}
+                      </Button>
+                      <Button
+                        size="sm"
+                        onClick={() => void handleTestProvider()}
+                        disabled={provider.status === 'validating'}
+                      >
+                        {provider.status === 'validating' ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            <span>Testing...</span>
+                          </>
+                        ) : (
+                          <>
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            <span>Test Connection</span>
+                          </>
+                        )}
+                      </Button>
+                      {provider.maskedKey && (
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          onClick={() => setRemoveKeyConfirmOpen(true)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Remove</span>
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="border-t border-border-subtle pt-3 space-y-2 text-xs text-secondary-foreground">
+                    <div className="flex items-center justify-between gap-2">
+                      <span>
+                        {provider.maskedKey
+                          ? `Live models discovered (${availableModels.length})`
+                          : 'Models are fetched live from Google after the key is saved.'}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {availableModels.length > 8 && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setShowAllModels((prev) => !prev)}
+                          >
+                            {showAllModels ? 'Show fewer' : `Show all (${availableModels.length})`}
+                          </Button>
+                        )}
+                        {provider.maskedKey && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => void loadProviderSettings()}
+                          >
+                            Refresh Models
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                    {visibleModels.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {visibleModels.map((m) => (
+                          <Badge key={m.id} variant="secondary" className="font-mono text-[10px]">
+                            {m.id}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </Card>
+
+              {/* External MCP Connectors Overview */}
+              <Card className="bg-sidebar p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <Plug className="h-4 w-4 text-primary" />
+                      <h2 className="text-base font-medium text-foreground">
+                        External MCP Connectors
+                      </h2>
+                      <StatusBadge
+                        label={githubConnected ? 'GitHub Connected' : 'Not Connected'}
+                        tone={githubConnected ? 'success' : 'neutral'}
+                      />
+                    </div>
+                    <p className="text-xs text-secondary-foreground">
+                      {githubConnected
+                        ? `Connected to GitHub MCP as @${githubSummary?.account_identifier} (${githubSummary?.enabled_tools_count ?? 0}/${githubSummary?.available_tools_count ?? 0} tools enabled).`
+                        : 'Connect GitHub Official Remote MCP to discover repository, issue, and pull-request tools.'}
+                    </p>
+                  </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
                       size="sm"
-                      variant="secondary"
-                      onClick={() => setKeyModalOpen(true)}
+                      variant="outline"
+                      onClick={() => navigate('/integrations')}
                     >
-                      {provider.maskedKey ? 'Replace Key' : 'Add API Key'}
+                      Open Integrations
                     </Button>
                     <Button
                       size="sm"
-                      onClick={() => void handleTestProvider()}
-                      disabled={provider.status === 'validating'}
+                      onClick={() => navigate('/integrations/github')}
                     >
-                      {provider.status === 'validating' ? (
-                        <>
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          <span>Testing...</span>
-                        </>
-                      ) : (
-                        <>
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          <span>Test Connection</span>
-                        </>
-                      )}
+                      {githubConnected ? 'Manage GitHub MCP' : 'Configure GitHub MCP'}
                     </Button>
-                    {provider.maskedKey && (
-                      <Button
-                        size="sm"
-                        variant="destructive"
-                        onClick={() => setRemoveKeyConfirmOpen(true)}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span>Remove</span>
-                      </Button>
-                    )}
                   </div>
                 </div>
-
-                <div className="border-t border-border-subtle pt-3 space-y-2 text-xs text-secondary-foreground">
-                  <div className="flex items-center justify-between gap-2">
-                    <span>
-                      {provider.maskedKey
-                        ? `Live models discovered (${availableModels.length})`
-                        : 'Models are fetched live from Google after the key is saved.'}
-                    </span>
-                    {provider.maskedKey && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => void loadProviderSettings()}
-                      >
-                        Refresh Models
-                      </Button>
-                    )}
-                  </div>
-                  {availableModels.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {availableModels.slice(0, 8).map((m) => (
-                        <Badge key={m.id} variant="secondary" className="font-mono text-[10px]">
-                          {m.id}
-                        </Badge>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </Card>
+              </Card>
+            </div>
           )}
 
+          {/* 3. AI PREFERENCES */}
           {activeSection === 'ai-preferences' && (
             <Card className="bg-sidebar p-6 space-y-5">
               <div>
                 <h2 className="text-lg font-medium text-foreground">AI Preferences</h2>
                 <p className="text-xs text-secondary-foreground">
-                  Choose default reasoning models and response behavior.
+                  Choose default reasoning models, per-section overrides, voice output, and citation behavior.
                 </p>
               </div>
               <div className="space-y-1.5 max-w-md">
@@ -479,26 +696,32 @@ export function SettingsPage() {
 
               {availableModels.length > 0 && (
                 <div className="space-y-3 border-t border-border-subtle pt-4">
-                  <div>
-                    <h3 className="text-sm font-medium text-foreground">
-                      Per-Section Model Overrides
-                    </h3>
-                    <p className="text-xs text-secondary-foreground">
-                      Choose independent models per feature section (stored in browser localStorage).
-                    </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-medium text-foreground">
+                        Per-Section Model Overrides
+                      </h3>
+                      <p className="text-xs text-secondary-foreground">
+                        Choose independent models per feature section (stored in browser localStorage).
+                      </p>
+                    </div>
+                    {overrideCount > 0 && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          resetSectionModels();
+                          toast.success('Reset all section model overrides to default');
+                        }}
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>Reset Overrides ({overrideCount})</span>
+                      </Button>
+                    )}
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {(
-                      [
-                        { id: 'assistant', label: 'AI Assistant (Text Chat)' },
-                        { id: 'transcribe', label: 'Speech Transcribe (Audio Input)' },
-                        { id: 'tts', label: 'Text-to-Speech (Speaker Output)' },
-                        { id: 'voice', label: 'Voice Interface' },
-                        { id: 'dashboard', label: 'Dashboard Quick Prompt' },
-                        { id: 'knowledge', label: 'Knowledge Base (RAG)' },
-                        { id: 'workflows', label: 'Workflows Pipeline' },
-                      ] satisfies Array<{ id: ModelSection; label: string }>
-                    ).map((sec) => {
+                    {MODEL_SECTION_ROWS.map((sec) => {
                       const ttsModels = availableModels.filter((m) =>
                         m.id.toLowerCase().includes('tts'),
                       );
@@ -509,7 +732,8 @@ export function SettingsPage() {
                           !lower.includes('-image') &&
                           !lower.includes('image-') &&
                           !lower.includes('lyria') &&
-                          !lower.includes('omni')
+                          !lower.includes('omni') &&
+                          !lower.includes('embedding')
                         );
                       });
                       const options =
@@ -714,10 +938,11 @@ export function SettingsPage() {
                     Inline Source Citations
                   </p>
                   <p className="text-xs text-secondary-foreground">
-                    Display matched memory and RAG chunk chips below AI replies.
+                    Display matched memory, web search, and RAG chunk chips below AI replies.
                   </p>
                 </div>
                 <Switch
+                  aria-label="Inline Source Citations"
                   checked={preferences.citationChipsEnabled}
                   onCheckedChange={(v) =>
                     updatePreferences({ citationChipsEnabled: v })
@@ -727,13 +952,43 @@ export function SettingsPage() {
             </Card>
           )}
 
+          {/* 4. MEMORY SETTINGS */}
           {activeSection === 'memory' && (
             <Card className="bg-sidebar p-6 space-y-4">
-              <div>
-                <h2 className="text-lg font-medium text-foreground">Memory Settings</h2>
-                <p className="text-xs text-secondary-foreground">
-                  Control autonomous extraction and default retention decay.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-medium text-foreground">Memory Settings</h2>
+                  <p className="text-xs text-secondary-foreground">
+                    Control autonomous extraction, persisted retention decay, and pgvector indexing.
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => navigate('/memory')}
+                >
+                  Open Memory Engine
+                </Button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
+                <div className="rounded-lg border border-border-subtle bg-surface p-3.5">
+                  <p className="text-muted-foreground">Stored Memories</p>
+                  <p className="mt-1 text-xl font-semibold text-foreground">{memories.length}</p>
+                </div>
+                <div className="rounded-lg border border-border-subtle bg-surface p-3.5">
+                  <p className="text-muted-foreground">pgvector Indexed</p>
+                  <p className="mt-1 text-xl font-semibold text-primary">
+                    {embeddedMemoriesCount}{' '}
+                    <span className="text-xs font-normal text-secondary-foreground">(768d)</span>
+                  </p>
+                </div>
+                <div className="rounded-lg border border-border-subtle bg-surface p-3.5">
+                  <p className="text-muted-foreground">Active Categories</p>
+                  <p className="mt-1 text-xl font-semibold text-foreground">
+                    {activeMemoryCategoriesCount}
+                  </p>
+                </div>
               </div>
 
               <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface p-4">
@@ -742,10 +997,11 @@ export function SettingsPage() {
                     Autonomous Memory Extraction
                   </p>
                   <p className="text-xs text-secondary-foreground">
-                    Suggest new semantic and preference nodes after assistant turns.
+                    Suggest and extract semantic and preference nodes after assistant turns.
                   </p>
                 </div>
                 <Switch
+                  aria-label="Autonomous Memory Extraction"
                   checked={preferences.autoExtractMemories}
                   onCheckedChange={(v) =>
                     updatePreferences({ autoExtractMemories: v })
@@ -753,20 +1009,22 @@ export function SettingsPage() {
                 />
               </div>
 
-              <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-subtle bg-surface p-4">
                 <div>
                   <p className="text-sm font-medium text-foreground">
                     Default Decay Curve
                   </p>
                   <p className="text-xs text-secondary-foreground">
-                    Applied to newly committed memories unless overridden.
+                    Persisted default applied to new memory entries unless overridden.
                   </p>
                 </div>
                 <select
                   aria-label="Default decay curve"
-                  value={defaultDecay}
+                  value={preferences.defaultDecayCurve}
                   onChange={(e) => {
-                    setDefaultDecay(e.target.value);
+                    updatePreferences({
+                      defaultDecayCurve: e.target.value as DefaultDecayCurve,
+                    });
                     toast.success('Updated default decay curve');
                   }}
                   className="h-9 rounded-lg border border-border bg-sidebar px-3 text-xs text-foreground"
@@ -776,71 +1034,228 @@ export function SettingsPage() {
                   <option value="exponential">Exponential</option>
                 </select>
               </div>
-            </Card>
-          )}
 
-          {activeSection === 'security' && (
-            <Card className="bg-sidebar p-6 space-y-4">
-              <div>
-                <h2 className="text-lg font-medium text-foreground">Security Settings</h2>
-                <p className="text-xs text-secondary-foreground">
-                  Frontend demonstration controls for session security and 2FA.
-                </p>
-              </div>
-
-              <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-subtle bg-surface p-4">
                 <div>
                   <p className="text-sm font-medium text-foreground">
-                    Require 2FA / Passkey Verification
+                    Vector Index Synchronization
                   </p>
                   <p className="text-xs text-secondary-foreground">
-                    Simulated hardware passkey gate for workspace sign-in.
+                    Recompute Gemini embeddings across all stored memory records in PostgreSQL.
                   </p>
                 </div>
-                <Switch
-                  checked={twoFactorEnabled}
-                  onCheckedChange={setTwoFactorEnabled}
-                />
-              </div>
-
-              <div className="rounded-lg border border-border-subtle bg-surface p-4 space-y-2">
-                <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-                  Active Demo Session
-                </p>
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-foreground">Linux Desktop · Browser Client</span>
-                  <StatusBadge label="Current Session" tone="success" />
-                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={reindexingMemories}
+                  onClick={() => void handleReindexMemories()}
+                >
+                  {reindexingMemories ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  <span>{reindexingMemories ? 'Reindexing...' : 'Reindex Vectors'}</span>
+                </Button>
               </div>
             </Card>
           )}
 
+          {/* 5. SECURITY */}
+          {activeSection === 'security' && (
+            <Card className="bg-sidebar p-6 space-y-5">
+              <div>
+                <h2 className="text-lg font-medium text-foreground">Security & Credentials</h2>
+                <p className="text-xs text-secondary-foreground">
+                  Review account verification, encrypted credential storage, and active session controls.
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-border-subtle bg-surface p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                      Authenticated Account
+                    </p>
+                    <p className="mt-1 text-sm font-medium text-foreground">
+                      {authUser?.email ?? (user.email || 'Authenticated Workspace User')}
+                    </p>
+                  </div>
+                  <StatusBadge
+                    label={authUser?.is_verified === false ? 'Unverified' : 'Verified Session'}
+                    tone={authUser?.is_verified === false ? 'warning' : 'success'}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={refreshingSession}
+                    onClick={() => void handleRefreshSession()}
+                  >
+                    <RefreshCw className={cn('h-3.5 w-3.5', refreshingSession && 'animate-spin')} />
+                    <span>Refresh Session</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive"
+                    onClick={() => {
+                      void logout().then(() => navigate('/login', { replace: true }));
+                    }}
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>Sign Out</span>
+                  </Button>
+                </div>
+              </div>
+
+              <div className="space-y-2.5 text-xs">
+                <div className="flex items-start justify-between gap-3 rounded-lg border border-border-subtle bg-surface p-4">
+                  <div className="flex items-start gap-2.5">
+                    <Lock className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                    <div>
+                      <p className="text-sm font-medium text-foreground">
+                        Fernet Credential Encryption
+                      </p>
+                      <p className="text-xs text-secondary-foreground">
+                        Gemini API keys and GitHub MCP tokens are encrypted at rest on the backend and never exposed to browser storage.
+                      </p>
+                    </div>
+                  </div>
+                  <StatusBadge label="Enforced" tone="success" />
+                </div>
+
+                <div className="flex items-start justify-between gap-3 rounded-lg border border-border-subtle bg-surface p-4">
+                  <div className="flex items-start gap-2.5">
+                    <Shield className="mt-0.5 h-4 w-4 shrink-0 text-info" />
+                    <div>
+                      <p className="text-sm font-medium text-foreground">
+                        GitHub MCP Read-Only & Write Approval Guard
+                      </p>
+                      <p className="text-xs text-secondary-foreground">
+                        {githubConnected
+                          ? githubSummary?.readonly_mode
+                            ? 'Server-side X-MCP-Readonly enforcement is active for GitHub MCP.'
+                            : 'Write tools remain gated by explicit user confirmation before execution.'
+                          : 'No external MCP token connected.'}
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => navigate('/integrations/github')}
+                  >
+                    Inspect
+                  </Button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-subtle bg-surface p-4">
+                <div>
+                  <p className="text-sm font-medium text-foreground">
+                    Local Browser Overrides
+                  </p>
+                  <p className="text-xs text-secondary-foreground">
+                    Reset persisted UI preferences and per-section model overrides in this browser.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    resetPreferences();
+                    resetSectionModels();
+                    toast.success('Reset local browser preferences and model overrides');
+                  }}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Reset Local State</span>
+                </Button>
+              </div>
+            </Card>
+          )}
+
+          {/* 6. NOTIFICATIONS */}
           {activeSection === 'notifications' && (
             <Card className="bg-sidebar p-6 space-y-4">
-              <div>
-                <h2 className="text-lg font-medium text-foreground">
-                  Notification Preferences
-                </h2>
-                <p className="text-xs text-secondary-foreground">
-                  Choose which workspace events trigger alerts.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-medium text-foreground">
+                    Notification Preferences
+                  </h2>
+                  <p className="text-xs text-secondary-foreground">
+                    Manage persisted alert rules and your workspace notification inbox.
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => navigate('/notifications')}
+                >
+                  Open Inbox ({unreadNotificationsCount} unread)
+                </Button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface p-4 text-xs">
+                <div>
+                  <p className="font-medium text-foreground">
+                    {notifications.length} notification(s) stored · {unreadNotificationsCount} unread
+                  </p>
+                  <p className="text-secondary-foreground">
+                    Quickly mark all read or clear completed alerts without leaving Settings.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={unreadNotificationsCount === 0}
+                    onClick={() => {
+                      void markAllNotificationsRead().then(() =>
+                        toast.success('Marked all notifications read'),
+                      );
+                    }}
+                  >
+                    Mark All Read
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={notifications.length === 0}
+                    onClick={() => {
+                      void clearNotifications().then(() =>
+                        toast.info('Cleared notifications inbox'),
+                      );
+                    }}
+                  >
+                    Clear All
+                  </Button>
+                </div>
               </div>
 
               {[
                 {
                   key: 'agentApprovalAlerts' as const,
                   title: 'Agent Approval Gates',
-                  desc: 'Alert whenever a workflow pauses for human review.',
+                  desc: 'Alert whenever a workflow or MCP write action pauses for human review.',
                 },
                 {
                   key: 'desktopAlerts' as const,
                   title: 'In-App Toast Notifications',
-                  desc: 'Show Sonner notifications for completed actions.',
+                  desc: 'Show toast confirmations for completed workspace and AI actions.',
                 },
                 {
                   key: 'dailyDigest' as const,
                   title: 'Daily Workspace Digest',
-                  desc: 'Receive a morning summary of pending tasks and memories.',
+                  desc: 'Include a daily summary of pending tasks and extracted memories.',
                 },
               ].map((item) => (
                 <div
@@ -852,6 +1267,7 @@ export function SettingsPage() {
                     <p className="text-xs text-secondary-foreground">{item.desc}</p>
                   </div>
                   <Switch
+                    aria-label={item.title}
                     checked={preferences[item.key]}
                     onCheckedChange={(v) => updatePreferences({ [item.key]: v })}
                   />
@@ -860,25 +1276,149 @@ export function SettingsPage() {
             </Card>
           )}
 
+          {/* 7. APPEARANCE */}
           {activeSection === 'appearance' && (
-            <Card className="bg-sidebar p-6 space-y-4">
-              <div>
-                <h2 className="text-lg font-medium text-foreground">
-                  Appearance Settings
-                </h2>
-                <p className="text-xs text-secondary-foreground">
-                  Kairo enforces its dark graphite &amp; sage precision theme across all routes.
-                </p>
+            <Card className="bg-sidebar p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-medium text-foreground">
+                    Appearance Settings
+                  </h2>
+                  <p className="text-xs text-secondary-foreground">
+                    Customize workspace theme colors, density, motion behavior, and sidebar layout.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    updatePreferences({ themeColors: DEFAULT_THEME_COLORS });
+                    applyWorkspaceThemeColors(DEFAULT_THEME_COLORS);
+                    toast.success('Restored default theme colors');
+                  }}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Reset Colors</span>
+                </Button>
+              </div>
+
+              {/* Curated Theme Color Presets */}
+              <div className="rounded-xl border border-border-subtle bg-surface p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                    Color Presets
+                  </span>
+                  <Badge variant="elevated" className="font-mono text-[10px]">
+                    {THEME_COLOR_PRESETS.find((p) => p.id === preferences.themeColors.presetId)?.name ??
+                      'Custom Theme'}
+                  </Badge>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+                  {THEME_COLOR_PRESETS.map((preset) => {
+                    const active = preferences.themeColors.presetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          updatePreferences({ themeColors: preset.colors });
+                          applyWorkspaceThemeColors(preset.colors);
+                          toast.success(`Applied ${preset.name} palette`);
+                        }}
+                        className={cn(
+                          'flex flex-col gap-2 rounded-lg border p-2.5 text-left text-xs transition-all',
+                          active
+                            ? 'border-primary bg-primary/15 text-foreground'
+                            : 'border-border-subtle bg-background/60 text-secondary-foreground hover:border-border hover:text-foreground',
+                        )}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="h-3.5 w-3.5 rounded-full border border-white/20"
+                            style={{ backgroundColor: preset.colors.background }}
+                          />
+                          <span
+                            className="h-3.5 w-3.5 rounded-full"
+                            style={{ backgroundColor: preset.colors.primary }}
+                          />
+                          <span
+                            className="h-3.5 w-3.5 rounded-full"
+                            style={{ backgroundColor: preset.colors.info }}
+                          />
+                        </div>
+                        <span className="truncate font-medium">{preset.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Live Custom Color Pickers */}
+                <div className="grid grid-cols-1 gap-3 border-t border-border-subtle pt-3 sm:grid-cols-3">
+                  {(
+                    [
+                      {
+                        key: 'primary' as const,
+                        label: 'Primary Accent',
+                        value: preferences.themeColors.primary,
+                      },
+                      {
+                        key: 'info' as const,
+                        label: 'Secondary Highlight',
+                        value: preferences.themeColors.info,
+                      },
+                      {
+                        key: 'background' as const,
+                        label: 'Canvas Background',
+                        value: preferences.themeColors.background,
+                      },
+                    ] satisfies Array<{
+                      key: keyof Omit<WorkspaceThemeColors, 'presetId'>;
+                      label: string;
+                      value: string;
+                    }>
+                  ).map((item) => (
+                    <label
+                      key={item.key}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-background/70 px-3 py-2 cursor-pointer hover:border-border"
+                    >
+                      <div className="min-w-0">
+                        <span className="block text-[11px] font-medium text-foreground">
+                          {item.label}
+                        </span>
+                        <span className="font-mono text-[10px] text-muted-foreground">
+                          {item.value}
+                        </span>
+                      </div>
+                      <input
+                        type="color"
+                        aria-label={item.label}
+                        value={item.value}
+                        onChange={(e) => {
+                          const nextColors: WorkspaceThemeColors = {
+                            ...preferences.themeColors,
+                            presetId: 'custom',
+                            [item.key]: e.target.value.toUpperCase(),
+                          };
+                          updatePreferences({ themeColors: nextColors });
+                          applyWorkspaceThemeColors(nextColors);
+                        }}
+                        className="h-7 w-9 shrink-0 cursor-pointer rounded border border-border bg-transparent p-0.5"
+                      />
+                    </label>
+                  ))}
+                </div>
               </div>
 
               <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface p-4">
                 <div>
                   <p className="text-sm font-medium text-foreground">Compact Density</p>
                   <p className="text-xs text-secondary-foreground">
-                    Tighter spacing in lists and inspector panels.
+                    Tighter spacing and compact typography across panels and lists (persisted).
                   </p>
                 </div>
                 <Switch
+                  aria-label="Compact Density"
                   checked={preferences.compactDensity}
                   onCheckedChange={(v) => updatePreferences({ compactDensity: v })}
                 />
@@ -890,14 +1430,31 @@ export function SettingsPage() {
                     Reduce UI Motion
                   </p>
                   <p className="text-xs text-secondary-foreground">
-                    Minimize subtle entrance and indicator transitions.
+                    Disable subtle entrance and hover transition animations globally.
                   </p>
                 </div>
                 <Switch
+                  aria-label="Reduce UI Motion"
                   checked={preferences.reducedAnimations}
                   onCheckedChange={(v) =>
                     updatePreferences({ reducedAnimations: v })
                   }
+                />
+              </div>
+
+              <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface p-4">
+                <div>
+                  <p className="text-sm font-medium text-foreground">
+                    Compact Left Navigation Rail
+                  </p>
+                  <p className="text-xs text-secondary-foreground">
+                    Collapse the desktop sidebar to icon-only width for more canvas room.
+                  </p>
+                </div>
+                <Switch
+                  aria-label="Compact Left Navigation Rail"
+                  checked={sidebarCollapsed}
+                  onCheckedChange={() => toggleSidebar()}
                 />
               </div>
             </Card>
@@ -924,6 +1481,12 @@ export function SettingsPage() {
                 type={showKeyInput ? 'text' : 'password'}
                 value={newKeyInput}
                 onChange={(e) => setNewKeyInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && newKeyInput.trim().length >= 20) {
+                    e.preventDefault();
+                    void handleSaveKey();
+                  }
+                }}
                 placeholder="Paste your Google AI Studio API key"
                 className="pr-10 font-mono text-xs"
               />
@@ -941,7 +1504,7 @@ export function SettingsPage() {
             <Button variant="secondary" onClick={() => setKeyModalOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={handleSaveKey} disabled={newKeyInput.trim().length < 20}>
+            <Button onClick={() => void handleSaveKey()} disabled={newKeyInput.trim().length < 20}>
               Save Key
             </Button>
           </DialogFooter>

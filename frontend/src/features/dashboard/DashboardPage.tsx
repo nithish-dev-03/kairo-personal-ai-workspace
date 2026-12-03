@@ -1,19 +1,22 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  BarChart3,
+  Activity,
+  ArrowUpRight,
+  BookOpen,
+  Brain,
   Calendar,
   Check,
+  Database,
   GitBranch,
   Layers,
-  LayoutGrid,
   MessageSquare,
   Mic,
   MoreVertical,
+  Plug,
+  Plus,
   Sparkles,
-  Type,
-  Users,
-  Wallet,
+  Wrench,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { PageContainer } from '@/components/layout/page-container';
@@ -21,13 +24,56 @@ import { FadeContent } from '@/components/reactbits/FadeContent';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { cn, formatCompactNumber } from '@/lib/utils';
+import { fetchWorkflows, type BackendWorkflow } from '@/services/workflowsApi';
 import { useAssistantStore } from '@/store/useAssistantStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
+import type { AIModelOption } from '@/types';
 
 type TaskFilterTab = 'all' | 'today' | 'in_progress' | 'completed';
 
-const SPARKLINE_BARS = [42, 68, 52, 86, 62, 92, 58];
+const PRIORITY_RANK: Record<string, number> = {
+  high: 0,
+  medium: 1,
+  low: 2,
+};
+
+/**
+ * Selects up to three relevant chat models for the Overview hero switcher,
+ * always keeping the active dashboard/provider model visible ahead of Gemma or preview variants.
+ */
+function selectDashboardPillModels(
+  models: AIModelOption[],
+  providerModel: string,
+  dashboardModel: string,
+): AIModelOption[] {
+  if (models.length === 0) return [];
+
+  const isPreferredChatModel = (m: AIModelOption) =>
+    m.id.startsWith('gemini-') &&
+    !m.id.includes('embedding') &&
+    !m.id.includes('tts') &&
+    !m.id.includes('imagen') &&
+    !m.id.includes('veo');
+
+  const priorityIds = [dashboardModel, providerModel].filter(Boolean);
+  const scored = [...models].sort((a, b) => {
+    const aPinned = priorityIds.includes(a.id) ? 0 : 1;
+    const bPinned = priorityIds.includes(b.id) ? 0 : 1;
+    if (aPinned !== bPinned) return aPinned - bPinned;
+
+    const aGemini = isPreferredChatModel(a) ? 0 : 1;
+    const bGemini = isPreferredChatModel(b) ? 0 : 1;
+    if (aGemini !== bGemini) return aGemini - bGemini;
+
+    const aStable = a.id.includes('preview') || a.id.includes('exp') ? 1 : 0;
+    const bStable = b.id.includes('preview') || b.id.includes('exp') ? 1 : 0;
+    return aStable - bStable;
+  });
+
+  return scored.slice(0, 3);
+}
 
 export function DashboardPage() {
   const navigate = useNavigate();
@@ -37,10 +83,14 @@ export function DashboardPage() {
   const dashboardModel = useWorkspaceStore((s) => s.getSectionModel('dashboard'));
   const setSectionModel = useWorkspaceStore((s) => s.setSectionModel);
   const tasks = useWorkspaceStore((s) => s.tasks);
+  const addTask = useWorkspaceStore((s) => s.addTask);
   const toggleTaskStatus = useWorkspaceStore((s) => s.toggleTaskStatus);
   const memories = useWorkspaceStore((s) => s.memories);
   const documents = useWorkspaceStore((s) => s.documents);
   const collections = useWorkspaceStore((s) => s.collections);
+  const workspaceTools = useWorkspaceStore((s) => s.workspaceTools);
+  const githubDetail = useWorkspaceStore((s) => s.githubDetail);
+  const integrationsOverview = useWorkspaceStore((s) => s.integrationsOverview);
 
   const conversations = useAssistantStore((s) => s.conversations);
   const setActiveConversation = useAssistantStore((s) => s.setActiveConversation);
@@ -48,23 +98,94 @@ export function DashboardPage() {
   const createConversation = useAssistantStore((s) => s.createConversation);
 
   const [quickPrompt, setQuickPrompt] = useState('');
+  const [quickTaskTitle, setQuickTaskTitle] = useState('');
+  const [addingTask, setAddingTask] = useState(false);
   const [taskTab, setTaskTab] = useState<TaskFilterTab>('all');
+  const [workflows, setWorkflows] = useState<BackendWorkflow[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    void fetchWorkflows()
+      .then((items) => {
+        if (active) setWorkflows(items);
+      })
+      .catch(() => {
+        // Non-blocking overview summary load
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const firstName = user.name.split(' ')[0] || 'there';
-  const pendingTasks = tasks.filter((t) => t.status !== 'completed');
-  const completedTasksCount = tasks.filter((t) => t.status === 'completed').length;
-  const totalVectors = collections.reduce((sum, col) => sum + col.totalVectors, 0);
-  const totalConversationTokens = conversations.reduce(
-    (sum, conv) => sum + conv.tokenCount,
-    0,
+  const pendingTasks = useMemo(
+    () => tasks.filter((t) => t.status !== 'completed'),
+    [tasks],
+  );
+  const completedTasksCount = tasks.length - pendingTasks.length;
+
+  const totalVectors = useMemo(
+    () => collections.reduce((sum, col) => sum + col.totalVectors, 0),
+    [collections],
+  );
+  const embeddedMemories = useMemo(
+    () => memories.filter((m) => m.dimensions > 0).length,
+    [memories],
+  );
+  const activeMemoryCategories = useMemo(
+    () => new Set(memories.map((m) => m.category)).size,
+    [memories],
   );
 
-  const filteredTableTasks = tasks
-    .filter((t) => (taskTab === 'all' ? true : t.status === taskTab))
-    .slice(0, 5);
+  const totalConversationTokens = useMemo(
+    () => conversations.reduce((sum, conv) => sum + conv.tokenCount, 0),
+    [conversations],
+  );
+  const totalMessages = useMemo(
+    () => conversations.reduce((sum, conv) => sum + conv.messages.length, 0),
+    [conversations],
+  );
+  const recentConversations = useMemo(() => conversations.slice(0, 6), [conversations]);
+  const maxConvTokens = useMemo(
+    () => Math.max(1, ...recentConversations.map((c) => c.tokenCount || c.messages.length * 100 || 1)),
+    [recentConversations],
+  );
 
-  const priorityTasks = pendingTasks.slice(0, 3);
-  const pillModels = availableModels.slice(0, 3);
+  const enabledToolsCount = useMemo(
+    () => workspaceTools.filter((t) => t.enabled).length,
+    [workspaceTools],
+  );
+  const enabledWorkflowsCount = useMemo(
+    () => workflows.filter((w) => w.enabled).length,
+    [workflows],
+  );
+
+  const githubSummary = githubDetail?.integration ?? integrationsOverview?.github;
+  const githubConnected = githubSummary?.connection_status === 'connected';
+
+  const filteredTableTasks = useMemo(
+    () =>
+      tasks
+        .filter((t) => (taskTab === 'all' ? true : t.status === taskTab))
+        .slice(0, 5),
+    [tasks, taskTab],
+  );
+
+  const priorityTasks = useMemo(
+    () =>
+      [...pendingTasks]
+        .sort(
+          (a, b) =>
+            (PRIORITY_RANK[a.priority] ?? 2) - (PRIORITY_RANK[b.priority] ?? 2),
+        )
+        .slice(0, 3),
+    [pendingTasks],
+  );
+
+  const pillModels = useMemo(
+    () => selectDashboardPillModels(availableModels, provider.selectedModel, dashboardModel),
+    [availableModels, provider.selectedModel, dashboardModel],
+  );
 
   async function handleSendQuickPrompt() {
     const trimmed = quickPrompt.trim();
@@ -80,29 +201,141 @@ export function DashboardPage() {
     }
   }
 
-  function handleKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+  async function handleQuickAddTask() {
+    const title = quickTaskTitle.trim();
+    if (!title || addingTask) return;
+    setAddingTask(true);
+    try {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      await addTask({
+        title,
+        status: 'today',
+        priority: 'medium',
+        dueDate: todayIso,
+        dueTimeLabel: 'Today',
+        tags: ['quick'],
+      });
+      setQuickTaskTitle('');
+      toast.success(`Added task "${title}"`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to add task');
+    } finally {
+      setAddingTask(false);
+    }
+  }
+
+  function handlePromptKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       void handleSendQuickPrompt();
     }
   }
 
+  function handleTaskInputKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void handleQuickAddTask();
+    }
+  }
+
+  function openConversation(convId: string) {
+    setActiveConversation(convId);
+    navigate('/assistant');
+  }
+
   return (
-    <PageContainer>
+    <PageContainer className="space-y-5">
       <FadeContent>
+        {/* Top Workspace Command Bar */}
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border-subtle bg-sidebar/70 px-5 py-4 glass-surface">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-primary">
+                Workspace Overview
+              </span>
+              <span className="text-border">·</span>
+              <button
+                type="button"
+                onClick={() => navigate('/settings?tab=providers')}
+                className="inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-surface px-2.5 py-0.5 text-[11px] text-secondary-foreground hover:border-primary/40 hover:text-foreground transition-colors"
+              >
+                <span
+                  className={cn(
+                    'h-1.5 w-1.5 rounded-full',
+                    provider.status === 'connected' ? 'bg-success' : 'bg-warning',
+                  )}
+                />
+                <span className="font-mono">
+                  {provider.status === 'connected'
+                    ? provider.selectedModel || 'Gemini Connected'
+                    : 'Configure Gemini'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  navigate(githubConnected ? '/integrations/github' : '/integrations')
+                }
+                className="inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-surface px-2.5 py-0.5 text-[11px] text-secondary-foreground hover:border-primary/40 hover:text-foreground transition-colors"
+              >
+                <span
+                  className={cn(
+                    'h-1.5 w-1.5 rounded-full',
+                    githubConnected ? 'bg-success' : 'bg-muted-foreground',
+                  )}
+                />
+                <span>
+                  {githubConnected
+                    ? `GitHub MCP · @${githubSummary?.account_identifier}`
+                    : 'GitHub MCP · Not connected'}
+                </span>
+              </button>
+            </div>
+            <h1 className="text-lg font-semibold tracking-tight text-foreground">
+              Welcome back, {firstName}
+            </h1>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" onClick={() => navigate('/assistant')}>
+              <MessageSquare className="h-3.5 w-3.5" />
+              <span>Open Assistant</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => navigate('/integrations')}
+            >
+              <Plug className="h-3.5 w-3.5 text-primary" />
+              <span>Integrations</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => navigate('/workflows')}
+            >
+              <GitBranch className="h-3.5 w-3.5" />
+              <span>Workflows</span>
+            </Button>
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-12 items-start">
           {/* Left 8-Column Bento Stack */}
           <div className="xl:col-span-8 space-y-5">
-            {/* Row 1: 3 KPI Bento Cards */}
+            {/* Row 1: 3 Interactive KPI Bento Cards */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              {/* Hero Violet Gradient KPI Card */}
-              <div className="kairo-hero-violet rounded-2xl border p-5 flex flex-col justify-between min-h-[144px]">
+              <button
+                type="button"
+                onClick={() => navigate('/assistant')}
+                className="group kairo-hero-violet rounded-2xl border p-5 flex flex-col justify-between min-h-[140px] text-left transition-transform hover:-translate-y-0.5"
+              >
                 <div className="flex items-start justify-between gap-2">
                   <span className="text-[14px] font-medium text-white/95">
                     AI Threads
                   </span>
                   <div className="flex h-9 w-9 items-center justify-center rounded-full border border-white/25 bg-white/15 backdrop-blur-md text-white">
-                    <Users className="h-4 w-4" />
+                    <MessageSquare className="h-4 w-4" />
                   </div>
                 </div>
 
@@ -112,24 +345,23 @@ export function DashboardPage() {
 
                 <div className="flex items-center justify-between text-[11px] text-white/80">
                   <span className="truncate font-mono">
-                    {formatCompactNumber(totalConversationTokens)} ctx tokens
+                    {totalMessages} msgs · {formatCompactNumber(totalConversationTokens)} tokens
                   </span>
-                  <span className="flex items-center gap-1 shrink-0">
-                    <span className="h-1.5 w-1.5 rounded-full bg-white/40" />
-                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
-                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
-                  </span>
+                  <ArrowUpRight className="h-3.5 w-3.5 shrink-0 opacity-70 group-hover:opacity-100 transition-opacity" />
                 </div>
-              </div>
+              </button>
 
-              {/* Card 2: Knowledge Vectors */}
-              <Card className="p-5 flex flex-col justify-between min-h-[144px]">
+              <button
+                type="button"
+                onClick={() => navigate('/knowledge')}
+                className="group rounded-2xl border border-border bg-sidebar/80 p-5 flex flex-col justify-between min-h-[140px] text-left glass-surface transition-all hover:border-primary/40 hover:-translate-y-0.5"
+              >
                 <div className="flex items-start justify-between gap-2">
                   <span className="text-[14px] font-medium text-foreground">
                     RAG Vectors
                   </span>
-                  <div className="flex h-9 w-9 items-center justify-center rounded-full border border-border bg-surface-elevated text-foreground">
-                    <BarChart3 className="h-4 w-4 text-info" />
+                  <div className="flex h-9 w-9 items-center justify-center rounded-full border border-border bg-surface-elevated text-info">
+                    <Database className="h-4 w-4" />
                   </div>
                 </div>
 
@@ -141,78 +373,116 @@ export function DashboardPage() {
                   <span className="truncate font-mono">
                     {documents.length} docs · {collections.length} collections
                   </span>
-                  <span className="flex items-center gap-1 shrink-0">
-                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
-                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
-                    <span className="h-1.5 w-1.5 rounded-full bg-white/25" />
-                  </span>
+                  <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground group-hover:text-foreground transition-colors" />
                 </div>
-              </Card>
+              </button>
 
-              {/* Card 3: Active Tasks & Memories */}
-              <Card className="p-5 flex flex-col justify-between min-h-[144px]">
+              <button
+                type="button"
+                onClick={() => navigate('/memory')}
+                className="group rounded-2xl border border-border bg-sidebar/80 p-5 flex flex-col justify-between min-h-[140px] text-left glass-surface transition-all hover:border-primary/40 hover:-translate-y-0.5"
+              >
                 <div className="flex items-start justify-between gap-2">
                   <span className="text-[14px] font-medium text-foreground">
-                    Knowledge &amp; Tasks
+                    Scoped Memory
                   </span>
-                  <div className="flex h-9 w-9 items-center justify-center rounded-full border border-border bg-surface-elevated text-foreground">
-                    <Layers className="h-4 w-4 text-success" />
+                  <div className="flex h-9 w-9 items-center justify-center rounded-full border border-border bg-surface-elevated text-success">
+                    <Brain className="h-4 w-4" />
                   </div>
                 </div>
 
                 <div className="my-1 text-3xl font-semibold tracking-tight text-foreground">
-                  {memories.length + tasks.length}
+                  {memories.length}
                 </div>
 
                 <div className="flex items-center justify-between text-[11px] text-secondary-foreground">
                   <span className="truncate font-mono">
-                    {pendingTasks.length} pending · {memories.length} memories
+                    {embeddedMemories} vectorized · {activeMemoryCategories} categories
                   </span>
-                  <span className="flex items-center gap-1 shrink-0">
-                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
-                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
-                    <span className="h-1.5 w-1.5 rounded-full bg-success" />
-                  </span>
+                  <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground group-hover:text-foreground transition-colors" />
                 </div>
-              </Card>
+              </button>
             </div>
 
-            {/* Row 2: Workspace Analytics + Activity Pulse */}
+            {/* Row 2: Workspace Capabilities + Live Conversation Activity */}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
               <Card className="md:col-span-5 p-5 flex flex-col justify-between space-y-4">
                 <div className="space-y-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface-elevated text-info">
-                      <BarChart3 className="h-4 w-4" />
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface-elevated text-info">
+                        <Layers className="h-4 w-4" />
+                      </div>
+                      <h2 className="text-[15px] font-medium text-foreground">
+                        Workspace Stack
+                      </h2>
                     </div>
-                    <h2 className="text-[15px] font-medium text-foreground">
-                      Workspace Analytics
-                    </h2>
+                    <Badge variant="elevated" className="font-mono text-[10px]">
+                      {provider.status === 'connected' ? 'Ready' : 'Setup'}
+                    </Badge>
                   </div>
 
-                  <div className="flex items-center gap-4 text-[11px] font-medium">
-                    <span className="inline-flex items-center gap-1.5 text-foreground">
-                      <span className="h-1.5 w-1.5 rounded-full bg-success" />
-                      {provider.status === 'connected' ? 'Gemini Live' : 'Setup Needed'}
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 text-secondary-foreground">
-                      <span className="h-1.5 w-1.5 rounded-full bg-info" />
-                      pgvector RAG
-                    </span>
-                  </div>
+                  <div className="space-y-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => navigate('/tools')}
+                      className="flex w-full items-center justify-between rounded-lg border border-border-subtle bg-surface-lowest/70 px-3 py-2 text-left hover:border-primary/40 transition-colors"
+                    >
+                      <span className="flex items-center gap-2 text-foreground">
+                        <Wrench className="h-3.5 w-3.5 text-primary" />
+                        <span>AI Tools & Search</span>
+                      </span>
+                      <span className="font-mono text-[11px] text-secondary-foreground">
+                        {enabledToolsCount}/{workspaceTools.length} active
+                      </span>
+                    </button>
 
-                  <p className="text-xs leading-relaxed text-secondary-foreground">
-                    {documents.length > 0
-                      ? `Indexed ${documents.length} workspace document(s) across ${collections.length} collection(s) for grounded responses.`
-                      : 'Upload PDF, DOCX, or Markdown files in Knowledge Base to ground Gemini chat responses.'}
-                  </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate(githubConnected ? '/integrations/github' : '/integrations')
+                      }
+                      className="flex w-full items-center justify-between rounded-lg border border-border-subtle bg-surface-lowest/70 px-3 py-2 text-left hover:border-primary/40 transition-colors"
+                    >
+                      <span className="flex items-center gap-2 text-foreground">
+                        <Plug className="h-3.5 w-3.5 text-info" />
+                        <span>GitHub MCP</span>
+                      </span>
+                      <span
+                        className={cn(
+                          'font-mono text-[11px]',
+                          githubConnected ? 'text-success' : 'text-muted-foreground',
+                        )}
+                      >
+                        {githubConnected
+                          ? `${githubSummary?.enabled_tools_count ?? 0} tools`
+                          : 'Connect'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => navigate('/workflows')}
+                      className="flex w-full items-center justify-between rounded-lg border border-border-subtle bg-surface-lowest/70 px-3 py-2 text-left hover:border-primary/40 transition-colors"
+                    >
+                      <span className="flex items-center gap-2 text-foreground">
+                        <GitBranch className="h-3.5 w-3.5 text-success" />
+                        <span>Workflows</span>
+                      </span>
+                      <span className="font-mono text-[11px] text-secondary-foreground">
+                        {workflows.length > 0
+                          ? `${enabledWorkflowsCount}/${workflows.length} active`
+                          : 'Open builder'}
+                      </span>
+                    </button>
+                  </div>
                 </div>
 
                 <Button
                   className="w-full rounded-full"
                   onClick={() => navigate('/analytics')}
                 >
-                  Run Analysis
+                  Open Analytics
                 </Button>
               </Card>
 
@@ -220,123 +490,187 @@ export function DashboardPage() {
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <h2 className="text-[15px] font-medium text-foreground">
-                      Context Telemetry
+                      Conversation Activity
                     </h2>
                     <p className="text-[11px] text-secondary-foreground">
-                      Active model: {dashboardModel || 'Configure in Settings'}
+                      Active model:{' '}
+                      <span className="font-mono text-foreground">
+                        {dashboardModel || provider.selectedModel || 'Configure in Settings'}
+                      </span>
                     </p>
                   </div>
-                  <div className="flex h-9 w-9 items-center justify-center rounded-full border border-border bg-surface-elevated text-success">
-                    <Wallet className="h-4 w-4" />
+                  <div className="flex h-9 w-9 items-center justify-center rounded-full border border-border bg-surface-elevated text-primary">
+                    <Activity className="h-4 w-4" />
                   </div>
                 </div>
 
-                {/* Stylized Vertical Activity Bars + Dashed Baseline */}
-                <div className="relative pt-2">
-                  <div className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-white/20" />
-                  <div className="relative flex h-20 items-end justify-between gap-2 px-1">
-                    {SPARKLINE_BARS.map((height, idx) => (
-                      <div
-                        key={idx}
-                        className={cn(
-                          'flex-1 rounded-t-md border border-border-subtle transition-all',
-                          idx === 5
-                            ? 'bg-gradient-to-t from-info/20 to-info/75 border-info/45'
-                            : 'bg-white/[0.06] hover:bg-white/[0.12]'
-                        )}
-                        style={{ height: `${height}%` }}
-                      />
-                    ))}
+                {recentConversations.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-border bg-surface-lowest p-5 text-center space-y-2">
+                    <p className="text-xs text-muted-foreground">
+                      No AI conversations yet. Use the prompt box on the right to start your first thread.
+                    </p>
                   </div>
-                  {/* Slider rail accent */}
-                  <div className="relative mt-2 h-1 w-full rounded-full bg-surface-elevated">
-                    <div className="h-full w-[64%] rounded-full bg-gradient-to-r from-info to-primary" />
-                    <span className="absolute left-[64%] top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-info shadow-[0_0_10px_rgba(56,189,248,0.65)]" />
-                  </div>
-                </div>
+                ) : (
+                  <>
+                    {/* Live Proportional Bar Distribution across recent threads */}
+                    <div className="relative pt-1">
+                      <div className="flex h-16 items-end gap-2 px-0.5">
+                        {recentConversations.map((conv, idx) => {
+                          const weight = conv.tokenCount || conv.messages.length * 100 || 1;
+                          const heightPct = Math.max(18, Math.round((weight / maxConvTokens) * 100));
+                          return (
+                            <button
+                              key={conv.id}
+                              type="button"
+                              title={`${conv.title} (${formatCompactNumber(conv.tokenCount)} tokens)`}
+                              onClick={() => openConversation(conv.id)}
+                              className={cn(
+                                'flex-1 rounded-t-md border transition-all',
+                                idx === 0
+                                  ? 'bg-gradient-to-t from-primary/25 to-primary/80 border-primary/50'
+                                  : 'bg-white/[0.07] border-border-subtle hover:bg-white/[0.15]',
+                              )}
+                              style={{ height: `${heightPct}%` }}
+                              aria-label={`Open conversation ${conv.title}`}
+                            />
+                          );
+                        })}
+                      </div>
+                    </div>
 
-                <div className="flex items-end justify-between pt-1">
-                  <div>
-                    <span className="text-[11px] text-muted-foreground block">
-                      Completed
-                    </span>
-                    <span className="text-lg font-semibold text-foreground">
-                      {completedTasksCount} tasks
-                    </span>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-[11px] text-muted-foreground block">
-                      Context Pool
-                    </span>
-                    <span className="text-lg font-semibold text-foreground">
-                      {formatCompactNumber(totalConversationTokens)} tok
-                    </span>
-                  </div>
+                    {/* Recent Clickable Threads */}
+                    <div className="space-y-1.5">
+                      {recentConversations.slice(0, 3).map((conv) => (
+                        <button
+                          key={conv.id}
+                          type="button"
+                          onClick={() => openConversation(conv.id)}
+                          className="flex w-full items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface-lowest/60 px-3 py-1.5 text-left text-xs hover:border-primary/40 hover:bg-surface-hover/50 transition-colors"
+                        >
+                          <span className="truncate font-medium text-foreground">
+                            {conv.title}
+                          </span>
+                          <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                            {formatCompactNumber(conv.tokenCount)} tok · {conv.updatedAt}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+
+                <div className="flex items-center justify-between border-t border-border-subtle pt-2.5 text-xs">
+                  <span className="text-secondary-foreground">
+                    <strong className="text-foreground">{totalMessages}</strong> total messages
+                  </span>
+                  <span className="font-mono text-secondary-foreground">
+                    <strong className="text-foreground">
+                      {formatCompactNumber(totalConversationTokens)}
+                    </strong>{' '}
+                    ctx tokens
+                  </span>
                 </div>
               </Card>
             </div>
 
-            {/* Row 3: Manage Tasks Table Bento Card */}
+            {/* Row 3: Manage Tasks Bento Card + Inline Quick Add */}
             <Card className="p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-[16px] font-medium text-foreground">
-                  Manage Tasks
-                </h2>
-                <button
-                  type="button"
+                <div className="flex items-center gap-2">
+                  <h2 className="text-[16px] font-medium text-foreground">
+                    Manage Tasks
+                  </h2>
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    {completedTasksCount}/{tasks.length} done
+                  </span>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
                   onClick={() => navigate('/tasks')}
-                  aria-label="Open Tasks workspace"
-                  className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface-elevated text-secondary-foreground hover:border-primary/50 hover:text-foreground transition-colors"
                 >
-                  <Layers className="h-3.5 w-3.5" />
-                </button>
+                  Open Tasks
+                </Button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                {(
-                  [
-                    { id: 'all', label: 'All', count: tasks.length },
-                    {
-                      id: 'today',
-                      label: 'Today',
-                      count: tasks.filter((t) => t.status === 'today').length,
-                    },
-                    {
-                      id: 'in_progress',
-                      label: 'Active',
-                      count: tasks.filter((t) => t.status === 'in_progress').length,
-                    },
-                    {
-                      id: 'completed',
-                      label: 'Completed',
-                      count: completedTasksCount,
-                    },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
+              {/* Filter Pills + Quick Task Add */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'all', label: 'All', count: tasks.length },
+                      {
+                        id: 'today',
+                        label: 'Today',
+                        count: tasks.filter((t) => t.status === 'today').length,
+                      },
+                      {
+                        id: 'in_progress',
+                        label: 'Active',
+                        count: tasks.filter((t) => t.status === 'in_progress').length,
+                      },
+                      {
+                        id: 'completed',
+                        label: 'Completed',
+                        count: completedTasksCount,
+                      },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setTaskTab(tab.id)}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-all',
+                        taskTab === tab.id
+                          ? 'border border-white/25 bg-white/[0.08] text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                          : 'border border-transparent text-secondary-foreground hover:bg-surface-hover hover:text-foreground',
+                      )}
+                    >
+                      <span>{tab.label}</span>
+                      {tab.count > 0 && (
+                        <span className="rounded-full bg-surface-elevated px-1.5 py-0.2 font-mono text-[10px] text-secondary-foreground">
+                          {tab.count}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-1.5 min-w-[220px] flex-1 sm:max-w-xs">
+                  <Input
+                    aria-label="Quick add task"
+                    value={quickTaskTitle}
+                    onChange={(e) => setQuickTaskTitle(e.target.value)}
+                    onKeyDown={handleTaskInputKeyDown}
+                    placeholder="Quick add task..."
+                    className="h-8 text-xs"
+                  />
+                  <Button
                     type="button"
-                    onClick={() => setTaskTab(tab.id)}
-                    className={cn(
-                      'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-all',
-                      taskTab === tab.id
-                        ? 'border border-white/25 bg-white/[0.08] text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
-                        : 'border border-transparent text-secondary-foreground hover:bg-surface-hover hover:text-foreground'
-                    )}
+                    size="sm"
+                    variant="secondary"
+                    disabled={!quickTaskTitle.trim() || addingTask}
+                    onClick={() => void handleQuickAddTask()}
+                    className="h-8 px-2.5"
                   >
-                    <span>{tab.label}</span>
-                    {tab.count > 0 && (
-                      <span className="rounded-full bg-surface-elevated px-1.5 py-0.2 font-mono text-[10px] text-secondary-foreground">
-                        {tab.count}
-                      </span>
-                    )}
-                  </button>
-                ))}
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Add</span>
+                  </Button>
+                </div>
               </div>
 
               {filteredTableTasks.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-border bg-surface-lowest p-6 text-center text-xs text-muted-foreground">
-                  No tasks match this filter. Create tasks in the Tasks workspace.
+                <div className="rounded-xl border border-dashed border-border bg-surface-lowest p-5 text-center text-xs text-muted-foreground">
+                  No tasks match this filter. Use Quick Add above or manage recurring plans in{' '}
+                  <button
+                    type="button"
+                    onClick={() => navigate('/tasks')}
+                    className="text-primary hover:underline"
+                  >
+                    Tasks
+                  </button>
+                  .
                 </div>
               ) : (
                 <div className="overflow-x-auto">
@@ -369,7 +703,7 @@ export function DashboardPage() {
                                   'flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors',
                                   task.status === 'completed'
                                     ? 'border-primary bg-primary text-white'
-                                    : 'border-border bg-surface-elevated text-transparent hover:border-primary hover:text-primary'
+                                    : 'border-border bg-surface-elevated text-transparent hover:border-primary hover:text-primary',
                                 )}
                               >
                                 <Check className="h-3 w-3" />
@@ -378,7 +712,8 @@ export function DashboardPage() {
                                 <p
                                   className={cn(
                                     'truncate font-medium text-foreground',
-                                    task.status === 'completed' && 'line-through text-muted-foreground'
+                                    task.status === 'completed' &&
+                                      'line-through text-muted-foreground',
                                   )}
                                 >
                                   {task.title}
@@ -427,13 +762,13 @@ export function DashboardPage() {
             </Card>
           </div>
 
-          {/* Right 4-Column Stack: Priority Tasks + Signature Hero AI Assistant Card */}
+          {/* Right 4-Column Stack: Priority Focus + Signature Hero AI Assistant Card */}
           <div className="xl:col-span-4 space-y-5">
-            {/* Priority Tasks Bento Card */}
-            <Card className="p-5 space-y-4">
+            {/* Priority Tasks & Quick Focus Bento Card */}
+            <Card className="p-5 space-y-3.5">
               <div className="flex items-center justify-between">
                 <h2 className="text-[16px] font-medium text-foreground">
-                  Priority tasks
+                  Priority Focus
                 </h2>
                 <button
                   type="button"
@@ -445,21 +780,57 @@ export function DashboardPage() {
               </div>
 
               {priorityTasks.length === 0 ? (
-                <p className="rounded-xl bg-surface-lowest p-4 text-center text-xs text-muted-foreground">
-                  All priority tasks are cleared.
-                </p>
-              ) : (
                 <div className="space-y-3">
+                  <div className="flex items-center justify-between rounded-xl border border-success/30 bg-success/10 px-3.5 py-2.5 text-xs">
+                    <span className="font-medium text-success">
+                      All priority tasks are cleared
+                    </span>
+                    <Check className="h-4 w-4 text-success shrink-0" />
+                  </div>
+                  {workflows.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                        Ready Workflows
+                      </p>
+                      {workflows.slice(0, 2).map((wf) => (
+                        <button
+                          key={wf.id}
+                          type="button"
+                          onClick={() => navigate('/workflows')}
+                          className="flex w-full items-center justify-between gap-2 rounded-xl border border-border-subtle bg-surface-lowest/70 px-3 py-2 text-left text-xs hover:border-primary/40 transition-colors"
+                        >
+                          <span className="truncate font-medium text-foreground">
+                            {wf.name}
+                          </span>
+                          <span className="shrink-0 font-mono text-[10px] text-primary">
+                            {wf.last_run_status || 'Run →'}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-2.5">
                   {priorityTasks.map((task) => (
                     <button
                       key={task.id}
                       type="button"
                       onClick={() => navigate('/tasks')}
-                      className="w-full rounded-xl border border-border-subtle bg-surface-lowest/70 p-3 text-left transition-colors hover:border-primary/40 hover:bg-surface-hover/50 space-y-1.5"
+                      className="w-full rounded-xl border border-border-subtle bg-surface-lowest/70 p-3 text-left transition-colors hover:border-primary/40 hover:bg-surface-hover/50 space-y-1"
                     >
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="flex items-center gap-2 font-medium text-foreground truncate">
-                          <span className="h-3.5 w-3.5 shrink-0 rounded-full border-2 border-primary/70 border-t-transparent" />
+                          <span
+                            className={cn(
+                              'h-2.5 w-2.5 shrink-0 rounded-full',
+                              task.priority === 'high'
+                                ? 'bg-destructive'
+                                : task.priority === 'medium'
+                                  ? 'bg-primary'
+                                  : 'bg-success',
+                            )}
+                          />
                           <span className="truncate">{task.title}</span>
                         </span>
                         <span className="inline-flex items-center gap-1 shrink-0 font-mono text-[10px] text-secondary-foreground">
@@ -467,9 +838,11 @@ export function DashboardPage() {
                           {task.dueTimeLabel}
                         </span>
                       </div>
-                      <p className="truncate text-[11px] text-muted-foreground pl-5">
-                        {task.description || `Priority: ${task.priority} · Click to inspect`}
-                      </p>
+                      {task.description && (
+                        <p className="truncate text-[11px] text-muted-foreground pl-4">
+                          {task.description}
+                        </p>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -480,7 +853,7 @@ export function DashboardPage() {
             <div className="kairo-hero-violet rounded-2xl border p-5 space-y-5">
               <div className="text-center space-y-1 pt-1">
                 <p className="text-xs font-medium text-white/80">
-                  Hi, {firstName} 👋
+                  Hi, {firstName}
                 </p>
                 <h2 className="text-[22px] font-semibold tracking-tight text-white">
                   How can I help you?
@@ -497,15 +870,16 @@ export function DashboardPage() {
                         key={model.id}
                         type="button"
                         onClick={() => setSectionModel('dashboard', model.id)}
+                        title={model.id}
                         className={cn(
                           'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium backdrop-blur-md transition-all',
                           active
                             ? 'border-white/50 bg-white/25 text-white shadow-[0_0_16px_rgba(255,255,255,0.2)]'
-                            : 'border-white/20 bg-white/10 text-white/80 hover:bg-white/20 hover:text-white'
+                            : 'border-white/20 bg-white/10 text-white/80 hover:bg-white/20 hover:text-white',
                         )}
                       >
-                        <Sparkles className="h-3 w-3" />
-                        <span className="truncate max-w-[110px]">{model.name}</span>
+                        <Sparkles className="h-3 w-3 shrink-0" />
+                        <span className="truncate max-w-[140px]">{model.name}</span>
                       </button>
                     );
                   })
@@ -525,20 +899,20 @@ export function DashboardPage() {
               <div className="grid grid-cols-2 gap-3">
                 {[
                   {
-                    title: 'Text Assistance',
-                    icon: Type,
+                    title: 'AI Assistant',
+                    icon: MessageSquare,
                     accent: 'text-sky-300',
                     route: '/assistant',
                   },
                   {
-                    title: 'Process Automation',
+                    title: 'Workflows',
                     icon: GitBranch,
                     accent: 'text-emerald-300',
                     route: '/workflows',
                   },
                   {
                     title: 'RAG Knowledge',
-                    icon: LayoutGrid,
+                    icon: BookOpen,
                     accent: 'text-amber-300',
                     route: '/knowledge',
                   },
@@ -579,7 +953,7 @@ export function DashboardPage() {
                   type="text"
                   value={quickPrompt}
                   onChange={(e) => setQuickPrompt(e.target.value)}
-                  onKeyDown={handleKeyDown}
+                  onKeyDown={handlePromptKeyDown}
                   placeholder="Ask Something..."
                   className="flex-1 bg-transparent text-xs text-white placeholder:text-white/55 focus:outline-none"
                 />

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -354,5 +354,129 @@ describe('Provider Settings, Live Models, Error & Model Selection', () => {
     useWorkspaceStore.getState().setTtsVoice('aoede');
     expect(useWorkspaceStore.getState().ttsVoice).toBe('aoede');
     expect(window.localStorage.getItem('kairo.tts_voice')).toBe('aoede');
+  });
+
+  it('persists memory, notification, appearance, and security settings across modules', async () => {
+    window.localStorage.removeItem('kairo.workspace_preferences');
+    useWorkspaceStore.getState().resetPreferences();
+
+    useWorkspaceStore.setState({
+      user: {
+        name: 'Alex Mercer',
+        email: 'alex@example.com',
+        role: 'Owner',
+        workspaceName: "Alex's Workspace",
+        workspaceSlug: 'alex-space',
+        avatarInitials: 'AM',
+      },
+      memories: [
+        {
+          id: 'mem-1',
+          vectorId: 'vec_mem-1',
+          category: 'semantic',
+          content: 'Prefers FastAPI',
+          source: 'Manual',
+          sourceSnippet: 'Prefers FastAPI',
+          confidence: 0.9,
+          importance: 0.8,
+          decayCurve: 'logarithmic',
+          dimensions: 768,
+          embeddingPreview: 'gemini-embedding-001',
+          relatedEntities: [],
+          updatedAt: 'Today',
+        },
+      ],
+      notifications: [
+        {
+          id: 'notif-1',
+          title: 'Workflow Ready',
+          description: 'Pipeline finished',
+          timestamp: 'Just now',
+          read: false,
+          category: 'agent',
+        },
+      ],
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/settings/providers/gemini')) {
+        return new Response(
+          JSON.stringify({
+            provider: 'gemini',
+            configured: false,
+            masked_api_key: null,
+            selected_model: null,
+            status: 'disconnected',
+            last_validated_at: null,
+            error_message: null,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/memories/reindex')) {
+        return new Response(
+          JSON.stringify({ reindexed: 1, total: 1 }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/notifications/read-all')) {
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const user = userEvent.setup();
+    renderSettings('/settings?tab=memory');
+
+    expect(screen.getByText('Stored Memories')).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Default decay curve'), 'persistent');
+    const persistedAfterDecay = JSON.parse(
+      window.localStorage.getItem('kairo.workspace_preferences') || '{}',
+    );
+    expect(persistedAfterDecay.defaultDecayCurve).toBe('persistent');
+
+    await user.click(screen.getByRole('button', { name: /reindex vectors/i }));
+
+    // Notifications module
+    await user.click(screen.getByRole('button', { name: /notifications/i }));
+    expect(screen.getByText(/1 notification\(s\) stored · 1 unread/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /mark all read/i }));
+
+    // Appearance module (theme colors, density, reduced motion)
+    await user.click(screen.getByRole('button', { name: /appearance/i }));
+    await user.click(screen.getByRole('button', { name: /emerald obsidian/i }));
+    expect(document.documentElement.style.getPropertyValue('--primary')).toBe('#10B981');
+
+    fireEvent.change(screen.getByLabelText('Primary Accent'), {
+      target: { value: '#ff5500' },
+    });
+    expect(document.documentElement.style.getPropertyValue('--primary')).toBe('#FF5500');
+
+    await user.click(screen.getByRole('switch', { name: 'Compact Density' }));
+    await user.click(screen.getByRole('switch', { name: 'Reduce UI Motion' }));
+    const persistedAppearance = JSON.parse(
+      window.localStorage.getItem('kairo.workspace_preferences') || '{}',
+    );
+    expect(persistedAppearance.compactDensity).toBe(true);
+    expect(persistedAppearance.reducedAnimations).toBe(true);
+    expect(persistedAppearance.themeColors.primary).toBe('#FF5500');
+    expect(persistedAppearance.themeColors.presetId).toBe('custom');
+
+    await user.click(screen.getByRole('button', { name: /reset colors/i }));
+    expect(document.documentElement.style.getPropertyValue('--primary')).toBe('#8B5CF6');
+
+    // Security module reset local state
+    await user.click(screen.getByRole('button', { name: /^security$/i }));
+    expect(screen.getByText('Fernet Credential Encryption')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /reset local state/i }));
+    expect(useWorkspaceStore.getState().preferences.compactDensity).toBe(false);
+    expect(useWorkspaceStore.getState().preferences.defaultDecayCurve).toBe('logarithmic');
   });
 });

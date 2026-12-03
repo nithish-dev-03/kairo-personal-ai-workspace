@@ -72,6 +72,11 @@ import {
   type BackendWorkspaceTool,
 } from '@/services/toolsApi';
 import type { BackendUser } from '@/services/authApi';
+import {
+  DEFAULT_THEME_COLORS,
+  normalizeHexColor,
+  type WorkspaceThemeColors,
+} from '@/lib/theme';
 import { useAuthStore } from '@/store/useAuthStore';
 import type {
   AIModelOption,
@@ -100,6 +105,7 @@ export type ModelSection =
 
 const SECTION_MODELS_STORAGE_KEY = 'kairo.section_models';
 const TTS_VOICE_STORAGE_KEY = 'kairo.tts_voice';
+const PREFERENCES_STORAGE_KEY = 'kairo.workspace_preferences';
 
 function readStoredTtsVoice(): string {
   try {
@@ -176,14 +182,18 @@ function writeStoredSectionModels(models: Partial<Record<ModelSection, string>>)
   }
 }
 
+export type DefaultDecayCurve = 'persistent' | 'logarithmic' | 'exponential';
+
 export interface WorkspacePreferences {
   autoExtractMemories: boolean;
   citationChipsEnabled: boolean;
+  defaultDecayCurve: DefaultDecayCurve;
   agentApprovalAlerts: boolean;
   desktopAlerts: boolean;
   dailyDigest: boolean;
   compactDensity: boolean;
   reducedAnimations: boolean;
+  themeColors: WorkspaceThemeColors;
 }
 
 const DEFAULT_USER: UserProfile = {
@@ -208,12 +218,80 @@ const DEFAULT_PROVIDER: AIProviderConfig = {
 const DEFAULT_PREFERENCES: WorkspacePreferences = {
   autoExtractMemories: true,
   citationChipsEnabled: true,
+  defaultDecayCurve: 'logarithmic',
   agentApprovalAlerts: true,
   desktopAlerts: true,
   dailyDigest: false,
   compactDensity: false,
   reducedAnimations: false,
+  themeColors: DEFAULT_THEME_COLORS,
 };
+
+function readStoredPreferences(): WorkspacePreferences {
+  try {
+    const raw = window.localStorage.getItem(PREFERENCES_STORAGE_KEY);
+    if (!raw) return DEFAULT_PREFERENCES;
+    const parsed = JSON.parse(raw) as Partial<WorkspacePreferences>;
+    const decay =
+      parsed.defaultDecayCurve === 'persistent' ||
+      parsed.defaultDecayCurve === 'logarithmic' ||
+      parsed.defaultDecayCurve === 'exponential'
+        ? parsed.defaultDecayCurve
+        : DEFAULT_PREFERENCES.defaultDecayCurve;
+    const rawTheme = parsed.themeColors;
+    const themeColors: WorkspaceThemeColors = {
+      presetId:
+        typeof rawTheme?.presetId === 'string' && rawTheme.presetId
+          ? rawTheme.presetId
+          : DEFAULT_THEME_COLORS.presetId,
+      primary: normalizeHexColor(rawTheme?.primary, DEFAULT_THEME_COLORS.primary),
+      info: normalizeHexColor(rawTheme?.info, DEFAULT_THEME_COLORS.info),
+      background: normalizeHexColor(rawTheme?.background, DEFAULT_THEME_COLORS.background),
+    };
+    return {
+      autoExtractMemories:
+        typeof parsed.autoExtractMemories === 'boolean'
+          ? parsed.autoExtractMemories
+          : DEFAULT_PREFERENCES.autoExtractMemories,
+      citationChipsEnabled:
+        typeof parsed.citationChipsEnabled === 'boolean'
+          ? parsed.citationChipsEnabled
+          : DEFAULT_PREFERENCES.citationChipsEnabled,
+      defaultDecayCurve: decay,
+      agentApprovalAlerts:
+        typeof parsed.agentApprovalAlerts === 'boolean'
+          ? parsed.agentApprovalAlerts
+          : DEFAULT_PREFERENCES.agentApprovalAlerts,
+      desktopAlerts:
+        typeof parsed.desktopAlerts === 'boolean'
+          ? parsed.desktopAlerts
+          : DEFAULT_PREFERENCES.desktopAlerts,
+      dailyDigest:
+        typeof parsed.dailyDigest === 'boolean'
+          ? parsed.dailyDigest
+          : DEFAULT_PREFERENCES.dailyDigest,
+      compactDensity:
+        typeof parsed.compactDensity === 'boolean'
+          ? parsed.compactDensity
+          : DEFAULT_PREFERENCES.compactDensity,
+      reducedAnimations:
+        typeof parsed.reducedAnimations === 'boolean'
+          ? parsed.reducedAnimations
+          : DEFAULT_PREFERENCES.reducedAnimations,
+      themeColors,
+    };
+  } catch {
+    return DEFAULT_PREFERENCES;
+  }
+}
+
+function writeStoredPreferences(prefs: WorkspacePreferences): void {
+  try {
+    window.localStorage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage access errors.
+  }
+}
 
 function computeInitials(name: string): string {
   const parts = name
@@ -389,6 +467,7 @@ interface WorkspaceState {
   updateUserProfile: (patch: Partial<UserProfile>) => Promise<void>;
   preferences: WorkspacePreferences;
   updatePreferences: (patch: Partial<WorkspacePreferences>) => void;
+  resetPreferences: () => void;
 
   // Provider & Live Models
   provider: AIProviderConfig;
@@ -400,6 +479,7 @@ interface WorkspaceState {
   sectionModels: Partial<Record<ModelSection, string>>;
   getSectionModel: (section: ModelSection) => string;
   setSectionModel: (section: ModelSection, model: string) => void;
+  resetSectionModels: () => void;
   setTtsVoice: (voiceId: string) => void;
   loadAvailableVoices: (options?: {
     languageCode?: string;
@@ -663,11 +743,21 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set({ user: mapUser(updated) });
   },
 
-  preferences: DEFAULT_PREFERENCES,
+  preferences: readStoredPreferences(),
   updatePreferences: (patch) =>
-    set((s) => ({
-      preferences: { ...s.preferences, ...patch },
-    })),
+    set((s) => {
+      const next = { ...s.preferences, ...patch };
+      writeStoredPreferences(next);
+      return { preferences: next };
+    }),
+  resetPreferences: () => {
+    try {
+      window.localStorage.removeItem(PREFERENCES_STORAGE_KEY);
+    } catch {
+      // Ignore storage access errors.
+    }
+    set({ preferences: DEFAULT_PREFERENCES });
+  },
 
   provider: DEFAULT_PROVIDER,
   availableModels: [],
@@ -724,6 +814,14 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       writeStoredSectionModels(next);
       return { sectionModels: next };
     });
+  },
+  resetSectionModels: () => {
+    try {
+      window.localStorage.removeItem(SECTION_MODELS_STORAGE_KEY);
+    } catch {
+      // Ignore storage access errors.
+    }
+    set({ sectionModels: {} });
   },
 
   setTtsVoice: (voiceId) => {
