@@ -11,6 +11,8 @@ from kairo_api.ai.retrieval.pgvector_retriever import (
     PgVectorRetriever,
     RetrievedContext,
 )
+from kairo_api.ai.search.base import SearchMode
+from kairo_api.ai.search.service import SearchService
 from kairo_api.ai.tools.registry import WorkspaceToolSpec
 
 
@@ -49,6 +51,10 @@ class ChatPipeline:
         history: list[dict[str, str]],
         tools: list[WorkspaceToolSpec] | None = None,
         tool_executor: ToolExecutor | None = None,
+        search_mode: SearchMode = "automatic",
+        force_web_search: bool = False,
+        fallback_enabled: bool = True,
+        search_service: SearchService | None = None,
     ) -> tuple[GeneratedMessage, RetrievedContext]:
         messages, retrieved = self.prepare(query=query, history=history, tools=tools)
         generated = self.provider.generate(
@@ -56,6 +62,10 @@ class ChatPipeline:
             messages=messages,
             tools=tools,
             tool_executor=tool_executor,
+            search_mode=search_mode,
+            force_web_search=force_web_search,
+            fallback_enabled=fallback_enabled,
+            search_service=search_service,
         )
         return generated, retrieved
 
@@ -67,6 +77,10 @@ class ChatPipeline:
         history: list[dict[str, str]],
         tools: list[WorkspaceToolSpec] | None = None,
         tool_executor: ToolExecutor | None = None,
+        search_mode: SearchMode = "automatic",
+        force_web_search: bool = False,
+        fallback_enabled: bool = True,
+        search_service: SearchService | None = None,
     ) -> tuple[Iterator[StreamChunk], RetrievedContext]:
         messages, retrieved = self.prepare(query=query, history=history, tools=tools)
         return (
@@ -75,6 +89,10 @@ class ChatPipeline:
                 messages=messages,
                 tools=tools,
                 tool_executor=tool_executor,
+                search_mode=search_mode,
+                force_web_search=force_web_search,
+                fallback_enabled=fallback_enabled,
+                search_service=search_service,
             ),
             retrieved,
         )

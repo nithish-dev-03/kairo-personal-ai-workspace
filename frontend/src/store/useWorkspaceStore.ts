@@ -351,6 +351,7 @@ function mapWorkspaceTool(tool: BackendWorkspaceTool): WorkspaceTool {
     enabled: tool.enabled,
     parametersSchema: tool.parameters_schema ?? {},
     config: tool.config ?? {},
+    metadata: tool.metadata ?? {},
   };
 }
 
@@ -515,6 +516,10 @@ interface WorkspaceState {
   browserLocationError: string | null;
   loadTools: () => Promise<void>;
   toggleTool: (toolId: string, enabled: boolean) => Promise<WorkspaceTool>;
+  updateToolConfig: (
+    toolId: string,
+    config: Record<string, unknown>,
+  ) => Promise<WorkspaceTool>;
   runToolTest: (
     toolId: string,
     args?: Record<string, unknown>,
@@ -1277,6 +1282,33 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       set({
         workspaceTools: previous,
         toolsError: err instanceof Error ? err.message : 'Failed to update tool setting',
+      });
+      throw err;
+    }
+  },
+
+  updateToolConfig: async (toolId, config) => {
+    const previous = get().workspaceTools;
+    set({
+      toolsError: null,
+      workspaceTools: previous.map((tool) =>
+        tool.id === toolId ? { ...tool, config: { ...tool.config, ...config } } : tool,
+      ),
+    });
+    try {
+      const updated = await updateWorkspaceTool(toolId, { config });
+      const mapped = mapWorkspaceTool(updated);
+      set((s) => ({
+        workspaceTools: s.workspaceTools.map((tool) =>
+          tool.id === toolId ? mapped : tool,
+        ),
+        toolsLoaded: true,
+      }));
+      return mapped;
+    } catch (err) {
+      set({
+        workspaceTools: previous,
+        toolsError: err instanceof Error ? err.message : 'Failed to update tool configuration',
       });
       throw err;
     }

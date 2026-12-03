@@ -4,8 +4,10 @@ import {
   Brain,
   Check,
   Copy,
+  ExternalLink,
   FileText,
   GitFork,
+  Globe,
   Loader2,
   Pencil,
   RefreshCw,
@@ -25,6 +27,24 @@ import { TypingDots } from '@/components/reactbits/TypingDots';
 import { CodeBlock } from '@/components/shared/code-block';
 import { cn } from '@/lib/utils';
 import type { ChatMessage } from '@/types';
+
+function getSafeExternalUrl(raw?: string): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function getSafeImageDataUrl(raw?: string): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  return /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
+    ? trimmed
+    : null;
+}
 
 interface ChatMessageListProps {
   messages: ChatMessage[];
@@ -175,6 +195,7 @@ export function ChatMessageList({
 
         if (msg.role === 'user') {
           const isEditingUser = editingMsgId === msg.id;
+
           return (
             <FadeContent key={msg.id} yOffset={4}>
               <div className="group ml-auto flex max-w-2xl flex-col items-end">
@@ -268,14 +289,42 @@ export function ChatMessageList({
                     </div>
                   </div>
                 ) : (
-                  <div className="rounded-2xl rounded-tr-sm border border-border bg-surface-elevated glass-control px-4 py-3 text-sm leading-relaxed text-foreground whitespace-pre-wrap">
-                    {msg.content}
+                  <div className="rounded-2xl rounded-tr-sm border border-border bg-surface-elevated glass-control px-4 py-3 text-sm leading-relaxed text-foreground space-y-2.5">
+                    {msg.attachments && msg.attachments.length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {msg.attachments.map((att) => {
+                          const safeSrc = getSafeImageDataUrl(att.dataUrl);
+                          if (!safeSrc) return null;
+                          return (
+                            <img
+                              key={att.id}
+                              src={safeSrc}
+                              alt={att.name}
+                              className="max-h-48 max-w-[240px] rounded-lg border border-border-subtle object-cover"
+                            />
+                          );
+                        })}
+                      </div>
+                    )}
+                    {msg.content && (
+                      <div className="whitespace-pre-wrap">{msg.content}</div>
+                    )}
                   </div>
                 )}
               </div>
             </FadeContent>
           );
         }
+
+        const workspaceCitations = (msg.citations ?? []).filter(
+          (cit) => cit.type === 'memory' || cit.type === 'document',
+        );
+        const webCitations = (msg.citations ?? []).filter((cit) => cit.type === 'web');
+        const usedWebSearch =
+          webCitations.length > 0 ||
+          (msg.toolCalls ?? []).some(
+            (tc) => tc.toolName === 'web_search' || tc.toolName === 'google_search',
+          );
 
         return (
           <FadeContent key={msg.id} yOffset={4}>
@@ -356,13 +405,75 @@ export function ChatMessageList({
                   </div>
                 )}
 
-                {/* Relevant Context Citations */}
-                {showCitations && msg.citations && msg.citations.length > 0 && msg.content && (
+                {/* Web Search Grounding Indicator & External Citations */}
+                {showCitations && usedWebSearch && (
+                  <div className="space-y-2 pt-1">
+                    <div className="inline-flex items-center gap-1.5 rounded-sm border border-info/30 bg-info/10 px-2.5 py-0.5 font-mono text-[11px] text-info">
+                      <Globe className="h-3 w-3 shrink-0" />
+                      <span>Searched the web</span>
+                      {webCitations.length > 0 && (
+                        <span className="text-muted-foreground">
+                          · {webCitations.length}{' '}
+                          {webCitations.length === 1 ? 'source' : 'sources'}
+                        </span>
+                      )}
+                    </div>
+
+                    {webCitations.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {webCitations.map((cit) => {
+                          const safeHref = getSafeExternalUrl(cit.url);
+                          const displayTitle = cit.title || cit.label;
+                          const displayDomain = cit.domain || cit.location;
+                          if (!safeHref) {
+                            return (
+                              <span
+                                key={cit.id}
+                                title={cit.snippet || displayTitle}
+                                className="inline-flex items-center gap-1.5 rounded-sm border border-border-subtle bg-surface px-2 py-0.5 font-mono text-[11px] text-secondary-foreground"
+                              >
+                                <Globe className="h-3 w-3 text-info shrink-0" />
+                                <span className="truncate max-w-[180px]">{displayTitle}</span>
+                                {displayDomain && (
+                                  <span className="text-[10px] text-muted-foreground">
+                                    ({displayDomain})
+                                  </span>
+                                )}
+                              </span>
+                            );
+                          }
+                          return (
+                            <a
+                              key={cit.id}
+                              href={safeHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={cit.snippet || safeHref}
+                              className="inline-flex items-center gap-1.5 rounded-sm border border-info/30 bg-surface px-2 py-0.5 font-mono text-[11px] text-foreground hover:border-info hover:bg-surface-elevated transition-colors"
+                            >
+                              <Globe className="h-3 w-3 text-info shrink-0" />
+                              <span className="truncate max-w-[200px]">{displayTitle}</span>
+                              {displayDomain && (
+                                <span className="text-[10px] text-muted-foreground">
+                                  · {displayDomain}
+                                </span>
+                              )}
+                              <ExternalLink className="h-2.5 w-2.5 text-muted-foreground shrink-0" />
+                            </a>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Relevant Context Citations (Memories & Documents) */}
+                {showCitations && workspaceCitations.length > 0 && msg.content && (
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
                       Relevant Context:
                     </span>
-                    {msg.citations.map((cit) => (
+                    {workspaceCitations.map((cit) => (
                       <span
                         key={cit.id}
                         title={

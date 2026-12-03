@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -660,5 +660,137 @@ describe('Chat Submission & SSE Streaming', () => {
     expect(
       screen.getByText('No workspace documents or memories matched the latest prompt.'),
     ).toBeInTheDocument();
+  });
+
+  it('pastes an image via Ctrl+V clipboard, previews thumbnail, and sends attachment payload', async () => {
+    const user = userEvent.setup();
+    const sentPayloads: Array<Record<string, unknown>> = [];
+
+    const conv = {
+      id: 'conv-paste-1',
+      title: 'Clipboard Vision',
+      preview: '',
+      model: 'gemini-2.5-flash',
+      pinned: false,
+      updated_at: '2026-12-03T13:00:00Z',
+      messages: [] as Array<Record<string, unknown>>,
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+
+      if (url.includes('/conversations?')) {
+        return new Response(JSON.stringify({ items: [conv], total: 1 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+
+      if (url.endsWith(`/conversations/${conv.id}`) && method === 'GET') {
+        return new Response(JSON.stringify(conv), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+
+      if (url.endsWith('/chat/stream') && method === 'POST') {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        sentPayloads.push(body);
+        const atts = Array.isArray(body.attachments) ? body.attachments : [];
+        conv.messages = [
+          {
+            id: 'm-user-img',
+            role: 'user',
+            content: String(body.message || ''),
+            input_tokens: 5,
+            output_tokens: 0,
+            citations: [],
+            tool_calls: [],
+            attachments: atts,
+            created_at: '2026-12-03T13:01:00Z',
+          },
+          {
+            id: 'm-ast-img',
+            role: 'assistant',
+            content: 'I see the pasted screenshot clearly.',
+            input_tokens: 10,
+            output_tokens: 8,
+            citations: [],
+            tool_calls: [],
+            created_at: '2026-12-03T13:01:02Z',
+          },
+        ];
+
+        return new Response(
+          createSseStream([
+            `data: ${JSON.stringify({ type: 'delta', content: 'I see the pasted screenshot clearly.' })}\n\n`,
+            `data: ${JSON.stringify({
+              type: 'done',
+              message_id: 'm-ast-img',
+              role: 'assistant',
+              content: 'I see the pasted screenshot clearly.',
+              model: 'gemini-2.5-flash',
+              usage: { input_tokens: 10, output_tokens: 8 },
+              citations: [],
+              tool_calls: [],
+            })}\n\n`,
+          ]),
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        );
+      }
+
+      return new Response('{}', { status: 200 });
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <MemoryRouter>
+            <AssistantPage />
+          </MemoryRouter>
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    const textarea = await screen.findByPlaceholderText(/ctrl\+v to paste an image/i);
+    const pngFile = new File(['\x89PNG\r\n\x1a\n'], 'screenshot.png', {
+      type: 'image/png',
+    });
+
+    fireEvent.paste(textarea, {
+      clipboardData: {
+        items: [
+          {
+            kind: 'file',
+            type: 'image/png',
+            getAsFile: () => pngFile,
+          },
+        ],
+        files: [pngFile],
+      },
+    });
+
+    // Thumbnail preview renders in composer
+    const previewImg = await screen.findByAltText('screenshot.png');
+    expect(previewImg).toHaveAttribute('src', expect.stringMatching(/^data:image\/png;base64,/));
+
+    await user.type(textarea, 'Describe this screenshot{Enter}');
+
+    expect(
+      await screen.findByText('I see the pasted screenshot clearly.'),
+    ).toBeInTheDocument();
+    expect(sentPayloads).toHaveLength(1);
+    expect(sentPayloads[0]?.message).toBe('Describe this screenshot');
+    expect(Array.isArray(sentPayloads[0]?.attachments)).toBe(true);
+    expect((sentPayloads[0]?.attachments as Array<{ name: string }>)[0]?.name).toBe(
+      'screenshot.png',
+    );
+    // Persisted message bubble also displays the pasted image
+    expect(screen.getByAltText('screenshot.png')).toBeInTheDocument();
   });
 });

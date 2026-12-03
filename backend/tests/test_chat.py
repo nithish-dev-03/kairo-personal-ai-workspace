@@ -384,4 +384,97 @@ def test_personal_self_intro_recalls_semantic_memory_without_document_noise(
     assert [c["source_type"] for c in followup_body["citations"]] == ["memory"]
 
 
+def test_pasted_image_attachment_persistence_validation_and_gemini_parts(
+    client: TestClient,
+) -> None:
+    from kairo_api.ai.providers.gemini import _split_messages
+
+    alice = register_and_login(client, email="alice-images@example.com")
+    conv_res = client.post(
+        "/api/v1/conversations",
+        headers=auth_headers(alice["access_token"]),
+        json={"title": "Vision chat", "model": "test-model"},
+    )
+    assert conv_res.status_code == 201
+    conv_id = conv_res.json()["id"]
+
+    tiny_png_b64 = (
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    data_url = f"data:image/png;base64,{tiny_png_b64}"
+
+    # 1. Invalid scheme/mime is rejected with 422
+    bad_res = client.post(
+        "/api/v1/chat",
+        headers=auth_headers(alice["access_token"]),
+        json={
+            "conversation_id": conv_id,
+            "message": "",
+            "attachments": [
+                {
+                    "id": "img-bad",
+                    "name": "bad.svg",
+                    "mime_type": "image/png",
+                    "data_url": "javascript:alert(1)",
+                }
+            ],
+        },
+    )
+    assert bad_res.status_code == 422
+
+    # 2. Image-only turn (empty text + pasted PNG) succeeds and persists
+    ok_res = client.post(
+        "/api/v1/chat",
+        headers=auth_headers(alice["access_token"]),
+        json={
+            "conversation_id": conv_id,
+            "message": "",
+            "model": "test-model",
+            "attachments": [
+                {
+                    "id": "img-1",
+                    "name": "clipboard.png",
+                    "mime_type": "image/png",
+                    "data_url": data_url,
+                }
+            ],
+        },
+    )
+    assert ok_res.status_code == 200
+    assert "clipboard.png" in ok_res.json()["content"]
+
+    detail = client.get(
+        f"/api/v1/conversations/{conv_id}",
+        headers=auth_headers(alice["access_token"]),
+    )
+    assert detail.status_code == 200
+    msgs = detail.json()["messages"]
+    assert len(msgs[0]["attachments"]) == 1
+    assert msgs[0]["attachments"][0]["name"] == "clipboard.png"
+    assert msgs[0]["attachments"][0]["data_url"] == data_url
+
+    # 3. Verify _split_messages builds native inline image bytes part for Gemini SDK
+    _, contents, _, has_atts = _split_messages(
+        [
+            {
+                "role": "user",
+                "content": "What is in this screenshot?",
+                "attachments": [
+                    {
+                        "id": "img-1",
+                        "name": "clipboard.png",
+                        "mime_type": "image/png",
+                        "data_url": data_url,
+                    }
+                ],
+            }
+        ]
+    )
+    assert has_atts is True
+    assert len(contents) == 1
+    assert contents[0].parts[0].inline_data.mime_type == "image/png"
+    assert contents[0].parts[1].text == "What is in this screenshot?"
+
+
+
 

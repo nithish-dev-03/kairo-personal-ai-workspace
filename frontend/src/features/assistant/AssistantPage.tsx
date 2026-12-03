@@ -3,12 +3,14 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type ClipboardEvent,
   type KeyboardEvent,
 } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowUp,
   Download,
+  Globe,
   Loader2,
   Menu,
   Mic,
@@ -25,10 +27,54 @@ import { cn, formatCompactNumber } from '@/lib/utils';
 import { synthesizeVoiceSpeech } from '@/services/voiceApi';
 import { useAssistantStore } from '@/store/useAssistantStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
-import type { AIModelId } from '@/types';
+import type {
+  AIModelId,
+  ChatImageAttachment,
+  SupportedImageMime,
+} from '@/types';
 import { ChatMessageList } from './ChatMessageList';
 import { ContextInspectorPanel } from './ContextInspectorPanel';
 import { ConversationSidebar } from './ConversationSidebar';
+
+const SUPPORTED_IMAGE_TYPES = new Set<SupportedImageMime>([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+]);
+const MAX_IMAGE_ATTACHMENTS = 4;
+const MAX_IMAGE_BYTES = 6_000_000;
+
+function readImageAsAttachment(file: File): Promise<ChatImageAttachment> {
+  return new Promise((resolve, reject) => {
+    const mime = file.type.toLowerCase() as SupportedImageMime;
+    if (!SUPPORTED_IMAGE_TYPES.has(mime)) {
+      reject(new Error(`Unsupported image type: ${file.type || 'unknown'}`));
+      return;
+    }
+    if (file.size <= 0 || file.size > MAX_IMAGE_BYTES) {
+      reject(new Error(`Image "${file.name || 'clipboard'}" must be under 6 MB.`));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (!result.startsWith('data:image/')) {
+        reject(new Error('Failed to decode pasted image.'));
+        return;
+      }
+      const ext = mime.split('/')[1] || 'png';
+      resolve({
+        id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        name: file.name?.trim() || `pasted-image.${ext}`,
+        mimeType: mime,
+        dataUrl: result,
+      });
+    };
+    reader.onerror = () => reject(new Error('Failed to read image file.'));
+    reader.readAsDataURL(file);
+  });
+}
 
 export function AssistantPage() {
   const navigate = useNavigate();
@@ -61,6 +107,10 @@ export function AssistantPage() {
   const toolsLoaded = useWorkspaceStore((s) => s.toolsLoaded);
   const toolsLoading = useWorkspaceStore((s) => s.toolsLoading);
   const loadTools = useWorkspaceStore((s) => s.loadTools);
+  const workspaceTools = useWorkspaceStore((s) => s.workspaceTools);
+  const webSearchTool = workspaceTools.find((t) => t.id === 'web_search');
+  const webSearchEnabled = webSearchTool?.enabled ?? false;
+  const webSearchMode = String(webSearchTool?.config?.search_mode ?? 'automatic');
 
   useEffect(() => {
     void initialize();
@@ -82,7 +132,8 @@ export function AssistantPage() {
 
   const [showInspector, setShowInspector] = useState(true);
   const [mobileThreadsOpen, setMobileThreadsOpen] = useState(false);
-  const [attachments, setAttachments] = useState<string[]>([]);
+  const [attachments, setAttachments] = useState<ChatImageAttachment[]>([]);
+  const [forceWebSearch, setForceWebSearch] = useState(false);
 
   // Text-to-speech playback state
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
@@ -180,8 +231,11 @@ export function AssistantPage() {
   function handleSend() {
     if (isStreaming) return;
     if (!draftPrompt.trim() && attachments.length === 0) return;
-    void sendMessage(draftPrompt, attachments);
+    void sendMessage(draftPrompt, attachments, {
+      forceWebSearch: webSearchEnabled && (forceWebSearch || webSearchMode === 'always'),
+    });
     setAttachments([]);
+    setForceWebSearch(false);
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
@@ -191,12 +245,75 @@ export function AssistantPage() {
     }
   }
 
+  async function attachImageFiles(files: File[], sourceLabel: 'pasted' | 'attached') {
+    const remainingSlots = MAX_IMAGE_ATTACHMENTS - attachments.length;
+    if (remainingSlots <= 0) {
+      toast.error(`You can attach up to ${MAX_IMAGE_ATTACHMENTS} images per message.`);
+      return;
+    }
+
+    const candidates = files.slice(0, remainingSlots);
+    const added: ChatImageAttachment[] = [];
+    for (const file of candidates) {
+      try {
+        added.push(await readImageAsAttachment(file));
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Unable to process image.');
+      }
+    }
+
+    if (added.length > 0) {
+      setAttachments((prev) => [...prev, ...added].slice(0, MAX_IMAGE_ATTACHMENTS));
+      toast.success(
+        sourceLabel === 'pasted'
+          ? added.length === 1
+            ? 'Pasted image ready to send'
+            : `Pasted ${added.length} images`
+          : added.length === 1
+            ? `Attached ${added[0]!.name}`
+            : `Attached ${added.length} images`,
+      );
+    }
+  }
+
+  function handlePaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    const clipboard = e.clipboardData;
+    if (!clipboard) return;
+
+    const imageFiles: File[] = [];
+    if (clipboard.items && clipboard.items.length > 0) {
+      for (const item of Array.from(clipboard.items)) {
+        if (item.kind === 'file' && item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) imageFiles.push(file);
+        }
+      }
+    }
+
+    if (imageFiles.length === 0 && clipboard.files && clipboard.files.length > 0) {
+      for (const file of Array.from(clipboard.files)) {
+        if (file.type.startsWith('image/')) {
+          imageFiles.push(file);
+        }
+      }
+    }
+
+    if (imageFiles.length > 0) {
+      e.preventDefault();
+      void attachImageFiles(imageFiles, 'pasted');
+    }
+  }
+
   function handleFileAttach(e: ChangeEvent<HTMLInputElement>) {
     const files = e.target.files;
     if (!files || files.length === 0) return;
-    const names = Array.from(files).map((f) => f.name);
-    setAttachments((prev) => [...prev, ...names]);
-    toast.info(`Attached ${names.length} file(s) for demo context`);
+    const selected = Array.from(files);
+    const imageFiles = selected.filter((f) => f.type.startsWith('image/'));
+    if (imageFiles.length === 0) {
+      toast.error('Please select PNG, JPEG, WEBP, or GIF images (or paste with Ctrl+V).');
+    } else {
+      void attachImageFiles(imageFiles, 'attached');
+    }
     e.target.value = '';
   }
 
@@ -378,23 +495,31 @@ export function AssistantPage() {
           {/* Bottom Composer */}
           <footer className="shrink-0 border-t border-border-subtle bg-surface glass-control p-3">
             {attachments.length > 0 && (
-              <div className="mb-2 flex flex-wrap gap-1.5">
-                {attachments.map((file, idx) => (
-                  <span
-                    key={`${file}-${idx}`}
-                    className="inline-flex items-center gap-1.5 rounded-sm border border-primary/30 bg-primary-muted/60 px-2 py-0.5 font-mono text-[11px] text-primary"
+              <div className="mb-2 flex flex-wrap gap-2">
+                {attachments.map((att, idx) => (
+                  <div
+                    key={att.id}
+                    className="group relative flex items-center gap-2 rounded-lg border border-primary/30 bg-surface-elevated p-1.5 pr-6"
                   >
-                    <span>{file}</span>
+                    <img
+                      src={att.dataUrl}
+                      alt={att.name}
+                      className="h-12 w-12 rounded-md object-cover border border-border-subtle"
+                    />
+                    <span className="max-w-[140px] truncate font-mono text-[11px] text-foreground">
+                      {att.name}
+                    </span>
                     <button
                       type="button"
                       onClick={() =>
                         setAttachments((prev) => prev.filter((_, i) => i !== idx))
                       }
-                      aria-label={`Remove ${file}`}
+                      aria-label={`Remove ${att.name}`}
+                      className="absolute right-1.5 top-1.5 rounded bg-background/80 p-0.5 text-secondary-foreground hover:text-foreground"
                     >
                       <X className="h-3 w-3" />
                     </button>
-                  </span>
+                  </div>
                 ))}
               </div>
             )}
@@ -405,7 +530,8 @@ export function AssistantPage() {
                 value={draftPrompt}
                 onChange={(e) => setDraftPrompt(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder="Ask Kairo anything, press Enter to send (Shift + Enter for new line)..."
+                onPaste={handlePaste}
+                placeholder="Ask Kairo anything, press Enter to send, or Ctrl+V to paste an image..."
                 className="w-full resize-none bg-transparent px-1 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
               />
 
@@ -414,6 +540,7 @@ export function AssistantPage() {
                   <input
                     ref={fileInputRef}
                     type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
                     multiple
                     onChange={handleFileAttach}
                     className="hidden"
@@ -421,7 +548,8 @@ export function AssistantPage() {
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    title="Attach file (chat text only for now)"
+                    title="Attach image (or paste with Ctrl+V)"
+                    aria-label="Attach image"
                     className="rounded-lg p-1.5 text-secondary-foreground hover:bg-surface-hover hover:text-foreground transition-colors"
                   >
                     <Paperclip className="h-4 w-4" />
@@ -472,6 +600,29 @@ export function AssistantPage() {
                     <Sliders className="h-3.5 w-3.5 text-primary" />
                     <span>RAG &amp; Tools</span>
                   </button>
+                  {webSearchEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => setForceWebSearch((prev) => !prev)}
+                      title={`Web search mode: ${webSearchMode}. Click to force web search for this message.`}
+                      aria-pressed={forceWebSearch || webSearchMode === 'always'}
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded px-2 py-1 font-mono text-[11px] transition-colors',
+                        forceWebSearch || webSearchMode === 'always'
+                          ? 'bg-info/15 text-info border border-info/30'
+                          : 'text-secondary-foreground hover:bg-surface-hover hover:text-foreground',
+                      )}
+                    >
+                      <Globe className="h-3.5 w-3.5" />
+                      <span>
+                        {webSearchMode === 'always'
+                          ? 'Web Search: Always'
+                          : forceWebSearch
+                            ? 'Search Web: On'
+                            : 'Search Web'}
+                      </span>
+                    </button>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-3">

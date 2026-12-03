@@ -8,6 +8,7 @@ export interface BackendWorkspaceTool {
   enabled: boolean;
   parameters_schema: Record<string, unknown>;
   config: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
 }
 
 export interface BackendToolTestResponse {

@@ -48,12 +48,34 @@ export interface ToolCallBadge {
   status: 'completed' | 'running' | 'failed';
 }
 
+export type SearchMode = 'automatic' | 'always' | 'manual';
+
 export interface CitationSource {
   id: string;
   label: string;
-  type: 'document' | 'memory';
+  type: 'document' | 'memory' | 'web';
   location?: string;
   confidence?: number;
+  title?: string;
+  url?: string;
+  snippet?: string;
+  source?: string;
+  publishedAt?: string;
+  domain?: string;
+  supportedSegments?: string[];
+}
+
+export type SupportedImageMime =
+  | 'image/png'
+  | 'image/jpeg'
+  | 'image/webp'
+  | 'image/gif';
+
+export interface ChatImageAttachment {
+  id: string;
+  name: string;
+  mimeType: SupportedImageMime;
+  dataUrl: string;
 }
 
 export interface ChatMessage {
@@ -62,6 +84,7 @@ export interface ChatMessage {
   content: string;
   timestamp: string;
   model?: string;
+  attachments?: ChatImageAttachment[];
   toolCalls?: ToolCallBadge[];
   citations?: CitationSource[];
   feedback?: 'up' | 'down' | null;
@@ -286,6 +309,7 @@ export interface WorkspaceTool {
   enabled: boolean;
   parametersSchema: Record<string, unknown>;
   config: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
 }
 
 export interface ClientLocationSnapshot {

@@ -41,6 +41,7 @@ export function ToolsPage() {
   const browserLocationError = useWorkspaceStore((s) => s.browserLocationError);
   const loadTools = useWorkspaceStore((s) => s.loadTools);
   const toggleTool = useWorkspaceStore((s) => s.toggleTool);
+  const updateToolConfig = useWorkspaceStore((s) => s.updateToolConfig);
   const runToolTest = useWorkspaceStore((s) => s.runToolTest);
   const detectBrowserLocation = useWorkspaceStore((s) => s.detectBrowserLocation);
 
@@ -337,6 +338,98 @@ export function ToolsPage() {
                 </pre>
               </div>
 
+              {selectedTool.id === 'web_search' && (
+                <div className="space-y-3 rounded-lg border border-border-subtle bg-surface-elevated p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                      Google Search Grounding &amp; Fallback
+                    </span>
+                    <Badge
+                      variant={
+                        selectedTool.metadata?.google_grounding_available
+                          ? 'default'
+                          : 'secondary'
+                      }
+                      className="font-mono text-[10px]"
+                    >
+                      {selectedTool.metadata?.google_grounding_available
+                        ? 'Google Grounding Ready'
+                        : 'DuckDuckGo Fallback Primary'}
+                    </Badge>
+                  </div>
+
+                  {typeof selectedTool.metadata?.status_note === 'string' && (
+                    <p className="text-xs text-secondary-foreground">
+                      {selectedTool.metadata.status_note}
+                    </p>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                      Search Mode
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {(['automatic', 'always', 'manual'] as const).map((mode) => {
+                        const activeMode = String(
+                          selectedTool.config?.search_mode ?? 'automatic',
+                        );
+                        const isActive = activeMode === mode;
+                        return (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() =>
+                              void updateToolConfig('web_search', { search_mode: mode })
+                                .then(() => toast.success(`Web search mode set to ${mode}`))
+                                .catch((err) =>
+                                  toast.error(
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'Unable to update search mode',
+                                  ),
+                                )
+                            }
+                            className={cn(
+                              'rounded-md border px-2.5 py-1 font-mono text-[11px] capitalize transition-colors',
+                              isActive
+                                ? 'border-primary bg-primary/15 text-primary'
+                                : 'border-border-subtle bg-surface text-secondary-foreground hover:text-foreground',
+                            )}
+                          >
+                            {mode}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-foreground">
+                    <Checkbox
+                      checked={Boolean(selectedTool.config?.fallback_enabled ?? true)}
+                      onCheckedChange={(checked) =>
+                        void updateToolConfig('web_search', {
+                          fallback_enabled: checked === true,
+                        })
+                          .then(() =>
+                            toast.success(
+                              `DuckDuckGo fallback ${checked === true ? 'enabled' : 'disabled'}`,
+                            ),
+                          )
+                          .catch((err) =>
+                            toast.error(
+                              err instanceof Error
+                                ? err.message
+                                : 'Unable to update fallback setting',
+                            ),
+                          )
+                      }
+                      aria-label="Enable DuckDuckGo fallback"
+                    />
+                    <span>Enable DuckDuckGo fallback on recoverable Google Search errors</span>
+                  </label>
+                </div>
+              )}
+
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <label
@@ -382,6 +475,11 @@ export function ToolsPage() {
                       <span>{testOutput.durationMs}ms</span>
                     </div>
                   </div>
+                  {typeof testOutput.result?.error === 'string' && testOutput.result.error && (
+                    <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                      {testOutput.result.error}
+                    </div>
+                  )}
                   <pre className="overflow-x-auto rounded-md bg-background p-3 font-mono text-[11px] text-foreground">
                     {JSON.stringify(testOutput.result, null, 2)}
                   </pre>

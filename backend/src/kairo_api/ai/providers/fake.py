@@ -9,6 +9,8 @@ from kairo_api.ai.providers.base import (
     StreamChunk,
     ToolExecutor,
 )
+from kairo_api.ai.search.base import SearchMode, merge_citation_dicts
+from kairo_api.ai.search.service import SearchService
 from kairo_api.ai.tools.registry import WorkspaceToolSpec
 
 _LOCATION_QUERY_RE = re.compile(
@@ -23,7 +25,7 @@ _CITY_IN_QUERY_RE = re.compile(
     r"\b(?:in|for)\s+([A-Z][a-zA-Z\s]{1,32}?)(?:[?.!,]|$)",
 )
 _WEB_SEARCH_QUERY_RE = re.compile(
-    r"\b(search the web|web search|search online|look up online|latest news|find online)\b",
+    r"(?:^/search\b|\b(?:search the web|web search|google search|search online|look up online|latest news|find online)\b)",
     re.IGNORECASE,
 )
 
@@ -37,23 +39,38 @@ class FakeChatProvider:
 
     def _build_content(
         self,
-        messages: list[dict[str, str]],
+        messages: list[dict],
         *,
         tools: list[WorkspaceToolSpec] | None = None,
         tool_executor: ToolExecutor | None = None,
-    ) -> tuple[str, int, list[dict]]:
-        last_user_message = next(
-            (
-                message["content"]
-                for message in reversed(messages)
-                if message.get("role") == "user"
-            ),
-            "",
+        search_mode: SearchMode = "automatic",
+        force_web_search: bool = False,
+    ) -> tuple[str, int, list[dict], list[dict]]:
+        last_user_entry = next(
+            (message for message in reversed(messages) if message.get("role") == "user"),
+            {"content": ""},
+        )
+        last_user_message = str(last_user_entry.get("content") or "")
+        last_user_attachments = (
+            last_user_entry.get("attachments")
+            if isinstance(last_user_entry.get("attachments"), list)
+            else []
         )
 
         executed_calls: list[dict] = []
+        web_citations: list[dict] = []
         enabled_ids = {tool.id for tool in (tools or [])}
         reply_parts: list[str] = []
+
+        if last_user_attachments:
+            att_names = [
+                str(att.get("name") or "image")
+                for att in last_user_attachments
+                if isinstance(att, dict)
+            ]
+            reply_parts.append(
+                f"[Analyzed {len(last_user_attachments)} attached image(s): {', '.join(att_names)}]"
+            )
 
         if (
             tool_executor is not None
@@ -79,25 +96,40 @@ class FakeChatProvider:
             formatted = str(trace.result.get("formatted") or trace.result)
             reply_parts.append(f"Current weather — {formatted}.")
 
-        if (
-            tool_executor is not None
-            and "web_search" in enabled_ids
-            and _WEB_SEARCH_QUERY_RE.search(last_user_message)
-        ):
+        should_web_search = False
+        if tool_executor is not None and "web_search" in enabled_ids:
+            if search_mode == "always":
+                should_web_search = True
+            elif search_mode == "manual":
+                should_web_search = bool(
+                    force_web_search or _WEB_SEARCH_QUERY_RE.search(last_user_message)
+                )
+            else:
+                should_web_search = bool(
+                    force_web_search or _WEB_SEARCH_QUERY_RE.search(last_user_message)
+                )
+
+        if should_web_search and tool_executor is not None:
             search_query = _WEB_SEARCH_QUERY_RE.sub("", last_user_message).strip(" :?!.") or last_user_message
             trace = tool_executor("web_search", {"query": search_query, "max_results": 3})
             executed_calls.append(trace.to_dict())
+            raw_cits = trace.result.get("citations") if isinstance(trace.result, dict) else None
+            if isinstance(raw_cits, list):
+                web_citations = merge_citation_dicts(
+                    web_citations,
+                    [c for c in raw_cits if isinstance(c, dict)],
+                )
             formatted = str(trace.result.get("formatted") or trace.result)
             reply_parts.append(f"Web search results:\n{formatted}")
 
         if reply_parts:
-            return " ".join(reply_parts), len(last_user_message.split()), executed_calls
+            return " ".join(reply_parts), len(last_user_message.split()), executed_calls, web_citations
 
         content = (
             "This is a development response from Kairo. "
             f"You said: {last_user_message}"
         )
-        return content, len(last_user_message.split()), executed_calls
+        return content, len(last_user_message.split()), executed_calls, web_citations
 
     def stream(
         self,
@@ -106,14 +138,26 @@ class FakeChatProvider:
         messages: list[dict[str, str]],
         tools: list[WorkspaceToolSpec] | None = None,
         tool_executor: ToolExecutor | None = None,
+        search_mode: SearchMode = "automatic",
+        force_web_search: bool = False,
+        fallback_enabled: bool = True,
+        search_service: SearchService | None = None,
     ) -> Iterator[StreamChunk]:
-        content, input_tokens, executed_calls = self._build_content(
+        del fallback_enabled, search_service
+        content, input_tokens, executed_calls, web_citations = self._build_content(
             messages,
             tools=tools,
             tool_executor=tool_executor,
+            search_mode=search_mode,
+            force_web_search=force_web_search,
         )
         for tc in executed_calls:
-            yield StreamChunk(delta="", model=model, tool_call=tc)
+            yield StreamChunk(
+                delta="",
+                model=model,
+                tool_call=tc,
+                citations=web_citations or None,
+            )
 
         words = content.split(" ")
 
@@ -125,6 +169,7 @@ class FakeChatProvider:
                 model=model,
                 input_tokens=input_tokens if is_last else 0,
                 output_tokens=len(words) if is_last else 0,
+                citations=web_citations if (is_last and web_citations) else None,
             )
 
     def generate(
@@ -134,11 +179,18 @@ class FakeChatProvider:
         messages: list[dict[str, str]],
         tools: list[WorkspaceToolSpec] | None = None,
         tool_executor: ToolExecutor | None = None,
+        search_mode: SearchMode = "automatic",
+        force_web_search: bool = False,
+        fallback_enabled: bool = True,
+        search_service: SearchService | None = None,
     ) -> GeneratedMessage:
-        content, input_tokens, executed_calls = self._build_content(
+        del fallback_enabled, search_service
+        content, input_tokens, executed_calls, web_citations = self._build_content(
             messages,
             tools=tools,
             tool_executor=tool_executor,
+            search_mode=search_mode,
+            force_web_search=force_web_search,
         )
 
         return GeneratedMessage(
@@ -147,6 +199,7 @@ class FakeChatProvider:
             input_tokens=input_tokens,
             output_tokens=len(content.split()),
             tool_calls=executed_calls,
+            citations=web_citations,
         )
 
     def transcribe_audio(

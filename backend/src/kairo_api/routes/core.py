@@ -12,6 +12,7 @@ from kairo_api.db import get_db
 from kairo_api.errors import AppError
 from kairo_api.models import Conversation, Document, Message
 from kairo_api.schemas import (
+    ChatAttachmentPayload,
     ChatCitation,
     ChunkStrategy,
     CollectionCreate,
@@ -88,6 +89,7 @@ def _message_response(msg: Message) -> MessageResponse:
         output_tokens=msg.output_tokens,
         citations=[ChatCitation(**c) for c in (msg.citations or [])],
         tool_calls=[ToolCallBadgeResponse(**tc) for tc in (msg.tool_calls or [])],
+        attachments=[ChatAttachmentPayload(**att) for att in (msg.attachments or [])],
         created_at=msg.created_at,
     )
 

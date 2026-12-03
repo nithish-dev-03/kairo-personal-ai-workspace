@@ -17,6 +17,7 @@ import {
 } from '@/services/chatApi';
 import type {
   AIModelId,
+  ChatImageAttachment,
   ChatMessage,
   CitationSource,
   Conversation,
@@ -55,7 +56,11 @@ interface AssistantState {
     options?: { regenerate?: boolean },
   ) => Promise<void>;
   deleteMessage: (convId: string, msgId: string) => Promise<void>;
-  sendMessage: (text: string, attachmentNames?: string[]) => Promise<void>;
+  sendMessage: (
+    text: string,
+    attachments?: ChatImageAttachment[],
+    options?: { forceWebSearch?: boolean },
+  ) => Promise<void>;
   stopStreaming: () => void;
   regenerateLastResponse: () => Promise<void>;
 }
@@ -72,10 +77,17 @@ function formatTimestamp(value: string): string {
 function mapCitations(rawCitations: BackendCitation[] | undefined): CitationSource[] {
   return (rawCitations ?? []).map((c) => ({
     id: c.id,
-    label: c.label,
-    type: c.source_type,
-    location: c.location ?? undefined,
+    label: c.title || c.label,
+    type: c.citation_type || c.source_type,
+    location: c.location ?? c.domain ?? undefined,
     confidence: c.confidence ?? undefined,
+    title: c.title ?? c.label,
+    url: c.url ?? undefined,
+    snippet: c.snippet ?? undefined,
+    source: c.source ?? undefined,
+    publishedAt: c.published_at ?? undefined,
+    domain: c.domain ?? c.location ?? undefined,
+    supportedSegments: c.supported_segments ?? undefined,
   }));
 }
 
@@ -89,10 +101,16 @@ function mapToolCalls(rawToolCalls: BackendToolCall[] | undefined): ToolCallBadg
   }));
 }
 
-function buildChatToolOptions(): ChatToolOptions {
+function buildChatToolOptions(forceWebSearch?: boolean): ChatToolOptions {
   const ws = useWorkspaceStore.getState();
   const clientTimezone =
     Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  const webSearchTool = ws.workspaceTools.find((t) => t.id === 'web_search');
+  const rawMode = String(webSearchTool?.config?.search_mode ?? '').trim();
+  const searchMode =
+    rawMode === 'automatic' || rawMode === 'always' || rawMode === 'manual'
+      ? rawMode
+      : undefined;
   return {
     ...(ws.toolsLoaded
       ? { enabledTools: ws.workspaceTools.filter((t) => t.enabled).map((t) => t.id) }
@@ -101,6 +119,8 @@ function buildChatToolOptions(): ChatToolOptions {
     ...(ws.clientLocation
       ? { clientLocation: ws.clientLocation as Record<string, unknown> }
       : {}),
+    ...(searchMode ? { searchMode } : {}),
+    ...(forceWebSearch ? { forceWebSearch: true } : {}),
   };
 }
 
@@ -108,6 +128,12 @@ function mapConversation(apiConversation: BackendConversation): Conversation {
   const messages: ChatMessage[] = (apiConversation.messages ?? []).map((message) => {
     const citations = mapCitations(message.citations);
     const toolCalls = mapToolCalls(message.tool_calls);
+    const attachments: ChatImageAttachment[] = (message.attachments ?? []).map((att) => ({
+      id: att.id,
+      name: att.name,
+      mimeType: att.mime_type,
+      dataUrl: att.data_url,
+    }));
 
     return {
       id: message.id,
@@ -115,6 +141,7 @@ function mapConversation(apiConversation: BackendConversation): Conversation {
       content: message.content,
       timestamp: formatTimestamp(message.created_at),
       model: message.role === 'assistant' ? apiConversation.model : undefined,
+      attachments: attachments.length > 0 ? attachments : undefined,
       citations: citations.length > 0 ? citations : undefined,
       toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
       feedback: null,
@@ -373,13 +400,15 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
     set({ isStreaming: false, streamAbortController: null });
   },
 
-  sendMessage: async (rawText, attachmentNames = []) => {
+  sendMessage: async (rawText, attachments = [], options) => {
     const text = rawText.trim();
-    if (!text && attachmentNames.length === 0) return;
+    if (!text && attachments.length === 0) return;
 
     let conversationId = get().activeConversationId;
     if (!conversationId) {
-      conversationId = await get().createConversation(text.slice(0, 42));
+      conversationId = await get().createConversation(
+        text.slice(0, 42) || attachments[0]?.name || 'Image prompt',
+      );
     }
 
     const conversation = get().conversations.find(
@@ -387,9 +416,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
     );
     if (!conversation) return;
 
-    const messageText = attachmentNames.length
-      ? `[Attached files: ${attachmentNames.join(', ')}]\n\n${text}`
-      : text;
+    const messageText = text;
 
     const nowLabel = formatTimestamp(new Date().toISOString());
     const optimisticUserMessage: ChatMessage = {
@@ -397,6 +424,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
       role: 'user',
       content: messageText,
       timestamp: nowLabel,
+      attachments: attachments.length > 0 ? attachments : undefined,
     };
 
     const streamingAssistantId = `streaming-assistant-${Date.now()}`;
@@ -432,13 +460,24 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
     }));
 
     try {
+      const serializedAttachments = attachments.map((att) => ({
+        id: att.id,
+        name: att.name,
+        mime_type: att.mimeType,
+        data_url: att.dataUrl,
+      }));
       await streamChatMessage(
         conversationId,
         messageText,
         conversation.model,
         buildStreamCallbacks(set, conversationId, streamingAssistantId),
         controller.signal,
-        buildChatToolOptions(),
+        {
+          ...buildChatToolOptions(options?.forceWebSearch),
+          ...(serializedAttachments.length > 0
+            ? { attachments: serializedAttachments }
+            : {}),
+        },
       );
 
       const updatedApiConversation = await fetchConversation(conversationId);
@@ -538,6 +577,26 @@ function buildStreamCallbacks(
                     ? {
                         ...msg,
                         toolCalls: [...(msg.toolCalls ?? []), mapped],
+                      }
+                    : msg,
+                ),
+              }
+            : item,
+        ),
+      }));
+    },
+    onCitations: (rawCitations) => {
+      const citations = mapCitations(rawCitations);
+      set((state) => ({
+        conversations: state.conversations.map((item) =>
+          item.id === conversationId
+            ? {
+                ...item,
+                messages: item.messages.map((msg) =>
+                  msg.id === streamingMessageId
+                    ? {
+                        ...msg,
+                        citations: citations.length > 0 ? citations : msg.citations,
                       }
                     : msg,
                 ),

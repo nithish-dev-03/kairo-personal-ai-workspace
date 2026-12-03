@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  Bookmark,
   Bot,
   CloudSun,
   Compass,
+  ExternalLink,
   FileText,
   Globe,
   MapPin,
@@ -190,30 +192,81 @@ export function ContextInspectorPanel({
                 </span>
               </div>
               {activeCitations.length > 0 ? (
-                activeCitations.map((cit) => (
-                  <div
-                    key={cit.id}
-                    className="flex items-start gap-2 rounded-md bg-surface-elevated p-2.5"
-                  >
-                    <FileText className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="truncate text-xs font-medium text-foreground">
-                          {cit.label}
+                <div className="space-y-3">
+                  {(
+                    [
+                      { key: 'memory', label: 'Personal Memories' },
+                      { key: 'document', label: 'Document Sources' },
+                      { key: 'web', label: 'Web Sources' },
+                    ] as const
+                  ).map((group) => {
+                    const groupItems = activeCitations.filter((c) => c.type === group.key);
+                    if (groupItems.length === 0) return null;
+                    return (
+                      <div key={group.key} className="space-y-1.5">
+                        <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                          {group.label} ({groupItems.length})
                         </p>
-                        {typeof cit.confidence === 'number' && cit.confidence > 0 && (
-                          <span className="shrink-0 font-mono text-[10px] text-primary">
-                            {Math.round(cit.confidence * 100)}%
-                          </span>
-                        )}
+                        {groupItems.map((cit) => {
+                          const safeHref =
+                            cit.type === 'web' &&
+                            cit.url &&
+                            /^https?:\/\//i.test(cit.url)
+                              ? cit.url
+                              : null;
+                          return (
+                            <div
+                              key={cit.id}
+                              className="flex items-start gap-2 rounded-md bg-surface-elevated p-2.5"
+                            >
+                              {cit.type === 'web' ? (
+                                <Globe className="mt-0.5 h-4 w-4 shrink-0 text-info" />
+                              ) : cit.type === 'memory' ? (
+                                <Bookmark className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                              ) : (
+                                <FileText className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                              )}
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  {safeHref ? (
+                                    <a
+                                      href={safeHref}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 truncate text-xs font-medium text-foreground hover:text-info"
+                                    >
+                                      <span className="truncate">{cit.title || cit.label}</span>
+                                      <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                    </a>
+                                  ) : (
+                                    <p className="truncate text-xs font-medium text-foreground">
+                                      {cit.title || cit.label}
+                                    </p>
+                                  )}
+                                  {typeof cit.confidence === 'number' && cit.confidence > 0 && (
+                                    <span className="shrink-0 font-mono text-[10px] text-primary">
+                                      {Math.round(cit.confidence * 100)}%
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="font-mono text-[10px] text-muted-foreground">
+                                  {cit.type === 'web'
+                                    ? `${cit.domain || cit.location || 'web'}${cit.source ? ` · ${cit.source}` : ''}`
+                                    : `${cit.type}${cit.location ? ` · ${cit.location}` : ''}`}
+                                </p>
+                                {cit.snippet && (
+                                  <p className="line-clamp-2 text-[11px] leading-snug text-secondary-foreground">
+                                    {cit.snippet}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
-                      <p className="font-mono text-[10px] text-muted-foreground">
-                        {cit.type}
-                        {cit.location ? ` · ${cit.location}` : ''}
-                      </p>
-                    </div>
-                  </div>
-                ))
+                    );
+                  })}
+                </div>
               ) : (
                 <>
                   {latestAssistant && (
@@ -315,6 +368,9 @@ export function ContextInspectorPanel({
                           </div>
                           <p className="font-mono text-[10px] text-muted-foreground">
                             {tool.id}
+                            {tool.id === 'web_search' && tool.config?.search_mode
+                              ? ` · mode: ${String(tool.config.search_mode)}`
+                              : ''}
                           </p>
                           <p className="line-clamp-2 text-[11px] leading-snug text-secondary-foreground">
                             {tool.description}

@@ -1,7 +1,22 @@
+import base64
+import binascii
+import re
 from datetime import date, datetime
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    field_validator,
+    model_validator,
+)
+
+_IMAGE_DATA_URL_RE = re.compile(
+    r"^data:(image/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$"
+)
+_MAX_IMAGE_BYTES = 6_000_000
 
 
 class APIModel(BaseModel):
@@ -254,9 +269,17 @@ class MessageUpdate(APIModel):
 class ChatCitation(APIModel):
     id: str
     label: str
-    source_type: Literal["document", "memory"]
+    source_type: Literal["document", "memory", "web"]
     location: str | None = None
     confidence: float | None = None
+    title: str | None = None
+    url: str | None = None
+    snippet: str | None = None
+    source: str | None = None
+    published_at: str | None = None
+    citation_type: Literal["document", "memory", "web"] | None = None
+    domain: str | None = None
+    supported_segments: list[str] = Field(default_factory=list)
 
 
 class ToolCallBadgeResponse(APIModel):
@@ -274,6 +297,7 @@ class WorkspaceToolResponse(APIModel):
     enabled: bool
     parameters_schema: dict = Field(default_factory=dict)
     config: dict = Field(default_factory=dict)
+    metadata: dict = Field(default_factory=dict)
 
 
 class WorkspaceToolUpdate(APIModel):
@@ -295,6 +319,27 @@ class ToolTestResponse(APIModel):
     result: dict = Field(default_factory=dict)
 
 
+class ChatAttachmentPayload(APIModel):
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=200)
+    mime_type: Literal["image/png", "image/jpeg", "image/webp", "image/gif"]
+    data_url: str = Field(min_length=24, max_length=8_500_000)
+
+    @field_validator("data_url")
+    @classmethod
+    def validate_data_url(cls, value: str) -> str:
+        match = _IMAGE_DATA_URL_RE.match(value.strip())
+        if not match:
+            raise ValueError("Attachment must be a base64 PNG, JPEG, WEBP, or GIF data URL")
+        try:
+            decoded = base64.b64decode(match.group(2), validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError("Invalid base64 image payload") from exc
+        if not decoded or len(decoded) > _MAX_IMAGE_BYTES:
+            raise ValueError("Image attachment must be non-empty and under 6 MB")
+        return value.strip()
+
+
 class MessageResponse(APIModel):
     id: str
     role: Literal["user", "assistant"]
@@ -303,6 +348,7 @@ class MessageResponse(APIModel):
     output_tokens: int = 0
     citations: list[ChatCitation] = Field(default_factory=list)
     tool_calls: list[ToolCallBadgeResponse] = Field(default_factory=list)
+    attachments: list[ChatAttachmentPayload] = Field(default_factory=list)
     created_at: datetime
 
 
@@ -318,11 +364,20 @@ class ConversationResponse(APIModel):
 
 class ChatRequest(APIModel):
     conversation_id: str
-    message: str = Field(min_length=1, max_length=20_000)
+    message: str = Field(default="", max_length=20_000)
     model: str = ""
+    attachments: list[ChatAttachmentPayload] = Field(default_factory=list, max_length=4)
     enabled_tools: list[str] | None = None
     client_timezone: str | None = Field(default=None, max_length=100)
     client_location: dict | None = None
+    search_mode: Literal["automatic", "always", "manual"] | None = None
+    force_web_search: bool = False
+
+    @model_validator(mode="after")
+    def ensure_message_or_attachment(self) -> Self:
+        if not self.message.strip() and not self.attachments:
+            raise ValueError("Either message text or at least one image attachment is required")
+        return self
 
 
 class RegenerateRequest(APIModel):
@@ -332,6 +387,8 @@ class RegenerateRequest(APIModel):
     enabled_tools: list[str] | None = None
     client_timezone: str | None = Field(default=None, max_length=100)
     client_location: dict | None = None
+    search_mode: Literal["automatic", "always", "manual"] | None = None
+    force_web_search: bool = False
 
 
 class TokenUsage(APIModel):

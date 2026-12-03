@@ -1,11 +1,27 @@
+import type { SearchMode } from '@/types';
 import { apiRequest, apiStreamRequest } from './apiClient';
 
 export interface BackendCitation {
   id: string;
   label: string;
-  source_type: 'document' | 'memory';
+  source_type: 'document' | 'memory' | 'web';
   location?: string | null;
   confidence?: number | null;
+  title?: string | null;
+  url?: string | null;
+  snippet?: string | null;
+  source?: string | null;
+  published_at?: string | null;
+  citation_type?: 'document' | 'memory' | 'web' | null;
+  domain?: string | null;
+  supported_segments?: string[];
+}
+
+export interface BackendChatAttachment {
+  id: string;
+  name: string;
+  mime_type: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+  data_url: string;
 }
 
 export interface BackendToolCall {
@@ -23,6 +39,7 @@ export interface BackendMessage {
   output_tokens: number;
   citations: BackendCitation[];
   tool_calls?: BackendToolCall[];
+  attachments?: BackendChatAttachment[];
   created_at: string;
 }
 
@@ -53,11 +70,15 @@ export interface ChatToolOptions {
   enabledTools?: string[];
   clientTimezone?: string;
   clientLocation?: Record<string, unknown>;
+  searchMode?: SearchMode;
+  forceWebSearch?: boolean;
+  attachments?: BackendChatAttachment[];
 }
 
 export interface StreamCallbacks {
   onDelta: (delta: string) => void;
   onToolCall?: (toolCall: BackendToolCall) => void;
+  onCitations?: (citations: BackendCitation[]) => void;
   onDone?: (payload: ChatResponse) => void;
 }
 
@@ -132,6 +153,9 @@ function buildToolPayload(options?: ChatToolOptions): Record<string, unknown> {
     ...(options.enabledTools !== undefined ? { enabled_tools: options.enabledTools } : {}),
     ...(options.clientTimezone ? { client_timezone: options.clientTimezone } : {}),
     ...(options.clientLocation ? { client_location: options.clientLocation } : {}),
+    ...(options.searchMode ? { search_mode: options.searchMode } : {}),
+    ...(options.forceWebSearch ? { force_web_search: true } : {}),
+    ...(options.attachments?.length ? { attachments: options.attachments } : {}),
   };
 }
 
@@ -196,6 +220,8 @@ async function readChatSseStream(
     if (parsed.type === 'tool_call' && parsed.tool_call) {
       collectedToolCalls.push(parsed.tool_call);
       callbacks.onToolCall?.(parsed.tool_call);
+    } else if (parsed.type === 'citations' && Array.isArray(parsed.citations)) {
+      callbacks.onCitations?.(parsed.citations);
     } else if (parsed.type === 'delta' && parsed.content) {
       fullContent += parsed.content;
       callbacks.onDelta(parsed.content);

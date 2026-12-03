@@ -194,6 +194,7 @@ class Message(WorkspaceScoped):
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
     citations: Mapped[list[dict]] = mapped_column(JSON, default=list)
     tool_calls: Mapped[list[dict]] = mapped_column(JSON, default=list)
+    attachments: Mapped[list[dict]] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
 
 

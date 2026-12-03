@@ -103,8 +103,8 @@ TOOL_REGISTRY: dict[str, WorkspaceToolSpec] = {
         id="web_search",
         name="Web Search",
         description=(
-            "Search the live web for current events, recent documentation, "
-            "facts, tutorials, and external reference URLs."
+            "Search the live web using Google Search grounding (with DuckDuckGo fallback) "
+            "for current events, documentation, facts, and verified source URLs."
         ),
         category="Search & Web",
         default_enabled=True,
