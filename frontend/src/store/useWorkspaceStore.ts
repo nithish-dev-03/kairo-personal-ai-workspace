@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { ApiError } from '@/services/apiClient';
 import {
   createCollection,
   createDocument,
@@ -1080,8 +1081,15 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   deleteMemory: async (id) => {
-    await deleteMemory(id);
-    set((s) => ({ memories: s.memories.filter((m) => m.id !== id) }));
+    try {
+      await deleteMemory(id);
+      set((s) => ({ memories: s.memories.filter((m) => m.id !== id) }));
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        set((s) => ({ memories: s.memories.filter((m) => m.id !== id) }));
+      }
+      throw err;
+    }
   },
 
   collections: [],

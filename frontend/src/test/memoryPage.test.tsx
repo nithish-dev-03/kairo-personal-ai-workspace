@@ -334,4 +334,102 @@ describe('MemoryPage Engine, Synapse Explorer & AI Extraction', () => {
       expect(screen.queryByText('User prefers FastAPI backend APIs.')).not.toBeInTheDocument();
     });
   }, 15_000);
+
+  it('removes a deleted memory immediately from Vector Search results as well as store list', async () => {
+    const user = userEvent.setup();
+    let dbMemories: BackendMemory[] = [
+      {
+        id: 'mem-a',
+        category: 'semantic',
+        content: 'User builds Flutter mobile apps.',
+        source: 'Chat',
+        source_snippet: 'Flutter chat',
+        confidence: 95,
+        importance: 85,
+        decay_curve: 'persistent',
+        related_entities: ['Flutter'],
+        embedding_model: 'gemini-embedding-001',
+        has_embedding: true,
+        created_at: '2026-12-02T10:00:00Z',
+        updated_at: '2026-12-02T10:00:00Z',
+      },
+      {
+        id: 'mem-b',
+        category: 'semantic',
+        content: 'Initially i worked with react',
+        source: 'Manual Entry',
+        source_snippet: null,
+        confidence: 73,
+        importance: 60,
+        decay_curve: 'logarithmic',
+        related_entities: ['frontend'],
+        embedding_model: 'gemini-embedding-001',
+        has_embedding: true,
+        created_at: '2026-12-03T11:35:00Z',
+        updated_at: '2026-12-03T11:35:00Z',
+      },
+    ];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+
+      if (url.includes('/memories/search')) {
+        return new Response(
+          JSON.stringify([
+            { memory: dbMemories[0], score: 0.58 },
+            ...(dbMemories[1] ? [{ memory: dbMemories[1], score: 0.56 }] : []),
+          ]),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      if (url.includes('/memories/mem-b') && method === 'DELETE') {
+        dbMemories = dbMemories.filter((m) => m.id !== 'mem-b');
+        return new Response(null, { status: 204 });
+      }
+
+      if (url.includes('/related')) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+
+      if (url.includes('/memories?') && method === 'GET') {
+        return new Response(JSON.stringify({ items: dbMemories, total: dbMemories.length }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+
+      return new Response('{}', { status: 200 });
+    });
+
+    render(
+      <TooltipProvider>
+        <MemoryRouter>
+          <MemoryPage />
+        </MemoryRouter>
+      </TooltipProvider>,
+    );
+
+    expect(await screen.findByText('Initially i worked with react')).toBeInTheDocument();
+
+    const searchInput = screen.getByPlaceholderText(/semantic vector search/i);
+    await user.type(searchInput, 'Flutter');
+
+    expect(await screen.findByText('56% vector match')).toBeInTheDocument();
+
+    const deleteButtons = screen.getAllByRole('button', { name: 'Delete memory' });
+    await user.click(deleteButtons[1]!);
+
+    const confirmButton = await screen.findByRole('button', { name: 'Delete Memory' });
+    await user.click(confirmButton);
+
+    await waitFor(() => {
+      expect(screen.queryByText('Initially i worked with react')).not.toBeInTheDocument();
+      expect(screen.getByText('User builds Flutter mobile apps.')).toBeInTheDocument();
+    });
+  }, 15_000);
 });

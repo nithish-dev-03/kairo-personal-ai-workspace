@@ -16,6 +16,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { ApiError } from '@/services/apiClient';
 import { ConfirmationDialog } from '@/components/common/confirmation-dialog';
 import { EmptyState } from '@/components/common/empty-state';
 import { PageHeader } from '@/components/common/page-header';
@@ -188,6 +189,11 @@ export function MemoryPage() {
     };
   }, [search, semanticMode, searchMemories]);
 
+  const memoriesById = useMemo(
+    () => new Map(memories.map((m) => [m.id, m])),
+    [memories],
+  );
+
   const semanticScoreById = useMemo(() => {
     const map = new Map<string, number>();
     for (const hit of semanticHits ?? []) {
@@ -202,8 +208,15 @@ export function MemoryPage() {
 
     if (semanticMode && q && semanticHits !== null) {
       base = semanticHits
-        .map((hit) => hit.memory)
+        .filter((hit) => !memoriesLoaded || memoriesById.has(hit.memory.id))
+        .map((hit) => memoriesById.get(hit.memory.id) ?? hit.memory)
         .filter((m) => category === 'all' || m.category === category);
+      if (sortBy === 'importance') {
+        return [...base].sort((a, b) => b.importance - a.importance);
+      }
+      if (sortBy === 'confidence') {
+        return [...base].sort((a, b) => b.confidence - a.confidence);
+      }
       return base;
     }
 
@@ -224,7 +237,7 @@ export function MemoryPage() {
       return [...base].sort((a, b) => b.confidence - a.confidence);
     }
     return base;
-  }, [memories, category, search, semanticMode, semanticHits, sortBy]);
+  }, [memories, memoriesById, memoriesLoaded, category, search, semanticMode, semanticHits, sortBy]);
 
   const selectedMemory =
     memories.find((m) => m.id === selectedId) ?? filtered[0] ?? null;
@@ -301,13 +314,18 @@ export function MemoryPage() {
       entityQuery?: string;
     }> = [];
 
-    for (const rel of relatedNodes.slice(0, 2)) {
+    const liveRelated = memoriesLoaded
+      ? relatedNodes.filter((rel) => memoriesById.has(rel.memory.id))
+      : relatedNodes;
+
+    for (const rel of liveRelated.slice(0, 2)) {
+      const target = memoriesById.get(rel.memory.id) ?? rel.memory;
       nodes.push({
-        key: `rel-${rel.memory.id}`,
-        label: rel.memory.content.slice(0, 24) + (rel.memory.content.length > 24 ? '…' : ''),
+        key: `rel-${target.id}`,
+        label: target.content.slice(0, 24) + (target.content.length > 24 ? '…' : ''),
         sublabel: `${Math.round(rel.score * 100)}%`,
         kind: 'memory',
-        targetMemoryId: rel.memory.id,
+        targetMemoryId: target.id,
       });
     }
 
@@ -322,19 +340,20 @@ export function MemoryPage() {
       });
     }
 
-    for (const rel of relatedNodes.slice(2)) {
+    for (const rel of liveRelated.slice(2)) {
       if (nodes.length >= 4) break;
+      const target = memoriesById.get(rel.memory.id) ?? rel.memory;
       nodes.push({
-        key: `rel2-${rel.memory.id}`,
-        label: rel.memory.content.slice(0, 24) + (rel.memory.content.length > 24 ? '…' : ''),
+        key: `rel2-${target.id}`,
+        label: target.content.slice(0, 24) + (target.content.length > 24 ? '…' : ''),
         sublabel: `${Math.round(rel.score * 100)}%`,
         kind: 'memory',
-        targetMemoryId: rel.memory.id,
+        targetMemoryId: target.id,
       });
     }
 
     return nodes.slice(0, 4);
-  }, [selectedMemory, relatedNodes]);
+  }, [selectedMemory, relatedNodes, memoriesById, memoriesLoaded]);
 
   function openCreateModal() {
     setEditingRecord(null);
@@ -493,6 +512,29 @@ export function MemoryPage() {
       );
     } finally {
       setConsolidating(false);
+    }
+  }
+
+  async function handleConfirmDeleteMemory(targetId: string) {
+    const pruneUiState = () => {
+      setSemanticHits((prev) =>
+        prev ? prev.filter((hit) => hit.memory.id !== targetId) : prev,
+      );
+      setRelatedNodes((prev) =>
+        prev.filter((node) => node.memory.id !== targetId),
+      );
+      setSelectedId((prev) => (prev === targetId ? '' : prev));
+    };
+
+    try {
+      await deleteMemory(targetId);
+      pruneUiState();
+      toast.success('Memory deleted');
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        pruneUiState();
+      }
+      toast.error(error instanceof Error ? error.message : 'Unable to delete memory');
     }
   }
 
@@ -1489,13 +1531,7 @@ export function MemoryPage() {
         confirmLabel="Delete Memory"
         onConfirm={() => {
           if (deleteTarget) {
-            void deleteMemory(deleteTarget.id).then(
-              () => toast.success('Memory deleted'),
-              (error) =>
-                toast.error(
-                  error instanceof Error ? error.message : 'Unable to delete memory',
-                ),
-            );
+            void handleConfirmDeleteMemory(deleteTarget.id);
           }
         }}
       />
