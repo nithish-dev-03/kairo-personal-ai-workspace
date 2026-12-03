@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -34,11 +36,56 @@ _UNSUPPORTED_MODEL_TOKENS = (
     "bison",
 )
 
+_CAPABILITY_CACHE_TTL_SECONDS = 1800.0
+_CAPABILITY_CACHE_MAX_ENTRIES = 256
+_capability_lock = threading.Lock()
+_grounding_capability_cache: dict[str, tuple[bool, float]] = {}
+
+
+def _normalize_model_key(model: str) -> str:
+    return model.strip().lower().removeprefix("models/")
+
+
+def record_grounding_capability(model: str, supported: bool) -> None:
+    """Cache authoritative Google Search grounding support observed from the Gemini API."""
+    clean = _normalize_model_key(model)
+    if not clean:
+        return
+    expires_at = time.monotonic() + _CAPABILITY_CACHE_TTL_SECONDS
+    with _capability_lock:
+        if len(_grounding_capability_cache) >= _CAPABILITY_CACHE_MAX_ENTRIES:
+            oldest_key = next(iter(_grounding_capability_cache))
+            _grounding_capability_cache.pop(oldest_key, None)
+        _grounding_capability_cache[clean] = (supported, expires_at)
+
+
+def clear_grounding_capability_cache() -> None:
+    """Clear the cached model grounding capability map (primarily for test isolation)."""
+    with _capability_lock:
+        _grounding_capability_cache.clear()
+
 
 def is_grounding_supported_model(model: str) -> bool:
-    """Verify whether the selected model supports Google Search grounding."""
-    clean = model.strip().lower().removeprefix("models/")
-    if not clean or not clean.startswith("gemini-"):
+    """
+    Verify whether the selected model supports Google Search grounding.
+
+    Checks any cached authoritative API outcome first, then applies prefix and
+    exclusion heuristics as a fast initial filter.
+    """
+    clean = _normalize_model_key(model)
+    if not clean:
+        return False
+
+    now = time.monotonic()
+    with _capability_lock:
+        cached = _grounding_capability_cache.get(clean)
+        if cached is not None:
+            supported, expires_at = cached
+            if now < expires_at:
+                return supported
+            _grounding_capability_cache.pop(clean, None)
+
+    if not clean.startswith("gemini-"):
         return False
     return not any(token in clean for token in _UNSUPPORTED_MODEL_TOKENS)
 
@@ -324,6 +371,8 @@ class GoogleSearchGroundingProvider:
             )
         except Exception as exc:
             mapped = map_grounding_exception(exc)
+            if mapped.code == "UNSUPPORTED_GROUNDING_MODEL":
+                record_grounding_capability(resolved_model, False)
             logger.warning("Google Search grounding error: %s", mapped.code)
             raise mapped from exc
 
@@ -338,6 +387,8 @@ class GoogleSearchGroundingProvider:
             )
 
         extracted = extract_grounding_metadata(response)
+        if extracted.citations or extracted.queries:
+            record_grounding_capability(resolved_model, True)
         answer_text = _extract_response_text(response)
         usage = _get_field(response, "usage_metadata", "usageMetadata")
         input_tokens = int(_get_field(usage, "prompt_token_count", "promptTokenCount") or 0)
@@ -432,6 +483,8 @@ class GoogleSearchGroundingProvider:
                         "queries": seen_queries,
                     }
 
+            if seen_queries or all_citations:
+                record_grounding_capability(resolved_model, True)
             yield {
                 "delta": "",
                 "citations": [c.to_dict() for c in all_citations] if all_citations else [],
@@ -442,5 +495,7 @@ class GoogleSearchGroundingProvider:
             }
         except Exception as exc:
             mapped = map_grounding_exception(exc)
+            if mapped.code == "UNSUPPORTED_GROUNDING_MODEL":
+                record_grounding_capability(resolved_model, False)
             logger.warning("Google Search stream error: %s", mapped.code)
             raise mapped from exc

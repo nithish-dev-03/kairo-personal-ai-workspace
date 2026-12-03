@@ -6,6 +6,7 @@ import re
 import time
 import wave
 from collections.abc import Iterator
+from typing import Any
 from uuid import uuid4
 
 from google import genai
@@ -25,6 +26,7 @@ from kairo_api.ai.search import (
     is_grounding_supported_model,
     map_grounding_exception,
     merge_citation_dicts,
+    record_grounding_capability,
     sanitize_web_text,
     supports_combined_function_calling,
 )
@@ -42,6 +44,11 @@ _MANUAL_SEARCH_TRIGGER_RE = re.compile(
 
 def _is_manual_web_search_prompt(text: str) -> bool:
     return bool(text and _MANUAL_SEARCH_TRIGGER_RE.search(text.strip()))
+
+
+def _extract_search_query(text: str) -> str:
+    cleaned = re.sub(r"^/search\b[:\s-]*", "", text.strip(), flags=re.IGNORECASE).strip()
+    return cleaned or text.strip()
 
 
 def unpack_content(content: object) -> str:
@@ -262,6 +269,7 @@ class GeminiChatProvider:
         function_tools: list[WorkspaceToolSpec],
         tool_executor: ToolExecutor | None,
         include_native_google_search: bool,
+        require_grounding_evidence: bool = False,
     ) -> Iterator[StreamChunk]:
         client = self._create_genai_client()
         tools_list: list[types.Tool] = []
@@ -278,8 +286,9 @@ class GeminiChatProvider:
             ]
             tools_list.append(types.Tool(function_declarations=declarations))
 
+        system_instruction = "\n\n".join(system_parts) if system_parts else None
         config = types.GenerateContentConfig(
-            system_instruction="\n\n".join(system_parts) if system_parts else None,
+            system_instruction=system_instruction,
             temperature=0.2,
             tools=tools_list or None,
         )
@@ -291,40 +300,51 @@ class GeminiChatProvider:
         function_web_citations: list[dict] = []
         grounding_queries: list[str] = []
         grounding_badge_emitted = False
+        grounding_observed = False
+        emitted_any_text = False
+        pending_output: list[StreamChunk] = []
         round_contents = list(contents)
         started = time.perf_counter()
 
-        try:
-            for _ in range(max_rounds):
-                pending_calls = []
-                model_parts: list[types.Part] = []
-                round_in = 0
-                round_out = 0
+        def _process_round(
+            round_config: types.GenerateContentConfig,
+            *,
+            collect_calls: bool,
+        ) -> Iterator[tuple[list[Any], list[types.Part], int, int]]:
+            nonlocal grounding_citations, grounding_badge_emitted, grounding_observed, emitted_any_text
+            pending_calls: list[Any] = []
+            model_parts: list[types.Part] = []
+            round_in = 0
+            round_out = 0
 
-                for chunk in client.models.generate_content_stream(
-                    model=model,
-                    contents=round_contents,
-                    config=config,
-                ):
-                    usage = getattr(chunk, "usage_metadata", None)
-                    if usage is not None:
-                        round_in = int(getattr(usage, "prompt_token_count", 0) or 0)
-                        round_out = int(getattr(usage, "candidates_token_count", 0) or 0)
+            for chunk in client.models.generate_content_stream(
+                model=model,
+                contents=round_contents,
+                config=round_config,
+            ):
+                usage = getattr(chunk, "usage_metadata", None)
+                if usage is not None:
+                    round_in = int(getattr(usage, "prompt_token_count", 0) or 0)
+                    round_out = int(getattr(usage, "candidates_token_count", 0) or 0)
 
-                    if include_native_google_search:
-                        extracted = extract_grounding_metadata(chunk)
-                        if extracted.queries:
-                            for q in extracted.queries:
-                                if q not in grounding_queries:
-                                    grounding_queries.append(q)
-                        if extracted.citations:
-                            grounding_citations = dedupe_web_citations(
-                                [*grounding_citations, *extracted.citations]
-                            )
-                        if (extracted.queries or extracted.citations) and not grounding_badge_emitted:
-                            grounding_badge_emitted = True
-                            elapsed_ms = max(1, round((time.perf_counter() - started) * 1000))
-                            yield StreamChunk(
+                if include_native_google_search:
+                    extracted = extract_grounding_metadata(chunk)
+                    if extracted.queries:
+                        for q in extracted.queries:
+                            if q not in grounding_queries:
+                                grounding_queries.append(q)
+                    if extracted.citations:
+                        grounding_citations = dedupe_web_citations(
+                            [*grounding_citations, *extracted.citations]
+                        )
+                    if extracted.queries or extracted.citations:
+                        grounding_observed = True
+                        record_grounding_capability(model, True)
+                    if (extracted.queries or extracted.citations) and not grounding_badge_emitted:
+                        grounding_badge_emitted = True
+                        elapsed_ms = max(1, round((time.perf_counter() - started) * 1000))
+                        pending_output.append(
+                            StreamChunk(
                                 delta="",
                                 model=model,
                                 tool_call=_build_search_badge(
@@ -336,32 +356,70 @@ class GeminiChatProvider:
                                 if grounding_citations
                                 else None,
                             )
-                        elif extracted.citations:
-                            yield StreamChunk(
+                        )
+                    elif extracted.citations:
+                        pending_output.append(
+                            StreamChunk(
                                 delta="",
                                 model=model,
                                 citations=[c.to_dict() for c in grounding_citations],
                             )
+                        )
 
-                    candidates = getattr(chunk, "candidates", None) or []
-                    if candidates and candidates[0].content and candidates[0].content.parts:
-                        for part in candidates[0].content.parts:
-                            if getattr(part, "thought", False):
-                                continue
-                            fn_call = getattr(part, "function_call", None)
-                            if fn_call is not None:
-                                pending_calls.append(fn_call)
-                                model_parts.append(part)
-                            elif getattr(part, "text", None):
-                                model_parts.append(part)
-                                yield StreamChunk(delta=part.text, model=model)
-                    elif getattr(chunk, "text", None):
-                        yield StreamChunk(delta=chunk.text, model=model)
+                candidates = getattr(chunk, "candidates", None) or []
+                if candidates and candidates[0].content and candidates[0].content.parts:
+                    for part in candidates[0].content.parts:
+                        if getattr(part, "thought", False):
+                            continue
+                        fn_call = getattr(part, "function_call", None)
+                        if collect_calls and fn_call is not None:
+                            pending_calls.append(fn_call)
+                            model_parts.append(part)
+                        elif getattr(part, "text", None):
+                            emitted_any_text = True
+                            model_parts.append(part)
+                            pending_output.append(StreamChunk(delta=part.text, model=model))
+                elif getattr(chunk, "text", None):
+                    emitted_any_text = True
+                    pending_output.append(StreamChunk(delta=chunk.text, model=model))
+
+                if not (
+                    include_native_google_search
+                    and require_grounding_evidence
+                    and not grounding_observed
+                ):
+                    yield from pending_output  # type: ignore[misc]
+                    pending_output.clear()
+
+            return pending_calls, model_parts, round_in, round_out  # type: ignore[return-value]
+
+        try:
+            for _ in range(max_rounds):
+                stream_gen = _process_round(config, collect_calls=True)
+                try:
+                    while True:
+                        out_chunk = next(stream_gen)
+                        yield out_chunk  # type: ignore[misc]
+                except StopIteration as stop:
+                    pending_calls, model_parts, round_in, round_out = stop.value
 
                 total_in += round_in
                 total_out += round_out
 
                 if not pending_calls or tool_executor is None:
+                    if (
+                        include_native_google_search
+                        and require_grounding_evidence
+                        and not grounding_observed
+                    ):
+                        raise SearchProviderError(
+                            code="GROUNDING_NOT_EXECUTED",
+                            message="Google Search grounding was requested but did not execute.",
+                            status_code=502,
+                            recoverable=True,
+                        )
+                    yield from pending_output
+                    pending_output.clear()
                     final_citations = merge_citation_dicts(
                         [c.to_dict() for c in grounding_citations],
                         function_web_citations,
@@ -390,12 +448,20 @@ class GeminiChatProvider:
                                 [c for c in raw_cits if isinstance(c, dict)],
                             )
                             cit_payload = function_web_citations
-                    yield StreamChunk(
+                    trace_chunk = StreamChunk(
                         delta="",
                         model=model,
                         tool_call=trace.to_dict(),
                         citations=cit_payload,
                     )
+                    if (
+                        include_native_google_search
+                        and require_grounding_evidence
+                        and not grounding_observed
+                    ):
+                        pending_output.append(trace_chunk)
+                    else:
+                        yield trace_chunk
                     response_parts.append(
                         types.Part.from_function_response(
                             name=fn_name,
@@ -403,11 +469,70 @@ class GeminiChatProvider:
                         )
                     )
                 round_contents.append(types.Content(role="user", parts=response_parts))
+
+            # Max tool rounds exhausted with pending tool results: run one final synthesis pass
+            # without custom function declarations so the model consumes the last tool outputs.
+            final_tools = (
+                [types.Tool(google_search=types.GoogleSearch())]
+                if include_native_google_search
+                else None
+            )
+            final_config = types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                temperature=0.2,
+                tools=final_tools,
+            )
+            final_gen = _process_round(final_config, collect_calls=False)
+            try:
+                while True:
+                    out_chunk = next(final_gen)
+                    yield out_chunk  # type: ignore[misc]
+            except StopIteration as stop:
+                _unused_calls, _unused_parts, round_in, round_out = stop.value
+
+            total_in += round_in
+            total_out += round_out
+
+            if (
+                include_native_google_search
+                and require_grounding_evidence
+                and not grounding_observed
+            ):
+                raise SearchProviderError(
+                    code="GROUNDING_NOT_EXECUTED",
+                    message="Google Search grounding was requested but did not execute.",
+                    status_code=502,
+                    recoverable=True,
+                )
+
+            if not emitted_any_text:
+                raise AppError(
+                    code="TOOL_ROUND_LIMIT_EXCEEDED",
+                    message="Tool execution reached the maximum step limit before completing a response.",
+                    status_code=502,
+                )
+
+            yield from pending_output
+            pending_output.clear()
+            final_citations = merge_citation_dicts(
+                [c.to_dict() for c in grounding_citations],
+                function_web_citations,
+            )
+            yield StreamChunk(
+                delta="",
+                model=model,
+                input_tokens=total_in,
+                output_tokens=total_out,
+                citations=final_citations if final_citations else None,
+            )
         except AppError:
             raise
         except Exception as exc:
             if include_native_google_search:
-                raise map_grounding_exception(exc) from exc
+                mapped = map_grounding_exception(exc)
+                if mapped.code == "UNSUPPORTED_GROUNDING_MODEL":
+                    record_grounding_capability(model, False)
+                raise mapped from exc
             logger.warning("Gemini tool stream error", extra={"code": "GEMINI_TOOL_STREAM_ERROR"})
             raise _map_provider_exception(exc) from exc
 
@@ -463,10 +588,12 @@ class GeminiChatProvider:
                 web_search_active = bool(
                     force_web_search or _is_manual_web_search_prompt(last_user_text)
                 )
-                forced_search = bool(force_web_search)
+                forced_search = web_search_active
             else:
                 web_search_active = True
                 forced_search = bool(force_web_search)
+
+        search_query = _extract_search_query(last_user_text)
 
         effective_search_service = search_service or SearchService(
             google_provider=GoogleSearchGroundingProvider(api_key=self.api_key),
@@ -537,7 +664,7 @@ class GeminiChatProvider:
                 )
             badge, web_cits, web_ctx = self._run_pre_search(
                 search_service=effective_search_service,
-                query=last_user_text,
+                query=search_query,
                 model=model,
                 duckduckgo_only=not can_native_ground,
             )
@@ -593,7 +720,7 @@ class GeminiChatProvider:
                 )
             badge, web_cits, web_ctx = self._run_pre_search(
                 search_service=effective_search_service,
-                query=last_user_text,
+                query=search_query,
                 model=model,
                 duckduckgo_only=True,
             )
@@ -614,7 +741,7 @@ class GeminiChatProvider:
         grounded_system = list(system_parts)
         if forced_search:
             grounded_system.append(
-                "Web Search Mode is ALWAYS ON: run Google Search grounding on the user's request before answering."
+                "Web Search Mode is ENFORCED: run Google Search grounding on the user's request before answering."
             )
 
         emitted_delta = False
@@ -626,6 +753,7 @@ class GeminiChatProvider:
                 function_tools=custom_tools,
                 tool_executor=tool_executor,
                 include_native_google_search=True,
+                require_grounding_evidence=forced_search,
             ):
                 if chunk.delta:
                     emitted_delta = True
@@ -639,7 +767,7 @@ class GeminiChatProvider:
             )
             badge, web_cits, web_ctx = self._run_pre_search(
                 search_service=effective_search_service,
-                query=last_user_text,
+                query=search_query,
                 model=model,
                 duckduckgo_only=True,
             )

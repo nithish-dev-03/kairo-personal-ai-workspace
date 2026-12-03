@@ -9,12 +9,14 @@ from kairo_api.ai.search import (
     GoogleSearchGroundingProvider,
     SearchProviderError,
     SearchService,
+    clear_grounding_capability_cache,
     extract_grounding_metadata,
     is_grounding_supported_model,
     supports_combined_function_calling,
     validate_safe_external_url,
 )
 from kairo_api.ai.tools.registry import get_tool_spec
+from kairo_api.errors import AppError
 from tests.conftest import auth_headers, register_and_login
 
 
@@ -461,3 +463,273 @@ def test_chat_search_modes_persistence_streaming_and_user_isolation(client: Test
     assistant_msgs = [m for m in detail.json()["messages"] if m["role"] == "assistant"]
     assert len(assistant_msgs[1]["citations"]) >= 1
     assert assistant_msgs[1]["citations"][0]["url"].startswith("https://")
+
+
+def test_validate_safe_external_url_malformed_ports_and_ipv6() -> None:
+    assert validate_safe_external_url("https://example.com:8443/docs?a=1") == "https://example.com:8443/docs?a=1"
+    assert validate_safe_external_url("https://example.com:abc/path") is None
+    assert validate_safe_external_url("https://example.com:99999/path") is None
+    assert validate_safe_external_url("https://example.com:-1/path") is None
+    assert validate_safe_external_url("https://example.com:0/path") is None
+    assert validate_safe_external_url("http://[::1]:8000/local") is None
+    assert validate_safe_external_url("https://[2001:4860:4860::8888]:8443/dns") == "https://[2001:4860:4860::8888]:8443/dns"
+
+
+def test_model_capability_cache_learns_from_authoritative_api_errors() -> None:
+    clear_grounding_capability_cache()
+    experimental_model = "gemini-3.5-custom-no-search"
+    try:
+        # Prefix heuristic starts optimistic
+        assert is_grounding_supported_model(experimental_model) is True
+
+        google_calls = 0
+
+        def _reject_grounding(**_kw):
+            nonlocal google_calls
+            google_calls += 1
+            err = RuntimeError("400 INVALID_ARGUMENT: google_search grounding is not supported for this model")
+            err.status_code = 400  # type: ignore[attr-defined]
+            raise err
+
+        google_provider = GoogleSearchGroundingProvider(
+            api_key="AIzaFakeKey123",
+            client_factory=_mock_client_factory(generate_fn=_reject_grounding),
+        )
+        ddg_provider = SimpleNamespace(
+            search=lambda **_kw: SimpleNamespace(
+                provider_used="duckduckgo",
+                queries=["test"],
+                answer_text="DuckDuckGo result",
+                results=[],
+                citations=[],
+                grounding_used=False,
+                fallback_used=True,
+                to_tool_payload=lambda q: {"query": q, "formatted": "DDG"},
+            )
+        )
+        service = SearchService(
+            google_provider=google_provider,
+            duckduckgo_provider=ddg_provider,  # type: ignore[arg-type]
+            fallback_enabled=True,
+        )
+
+        # First call learns from API rejection and falls back
+        res1 = service.search(query="test query", model=experimental_model)
+        assert res1.provider_used == "duckduckgo"
+        assert google_calls == 1
+        assert is_grounding_supported_model(experimental_model) is False
+
+        # Second call uses cached API capability directly without retrying Google grounding
+        res2 = service.search(query="test query 2", model=experimental_model)
+        assert res2.provider_used == "duckduckgo"
+        assert google_calls == 1
+    finally:
+        clear_grounding_capability_cache()
+
+
+def test_enforced_manual_and_always_search_modes_require_grounding_or_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clear_grounding_capability_cache()
+    web_spec = get_tool_spec("web_search")
+    assert web_spec is not None
+
+    call_count = 0
+
+    def fake_ungrounded_then_ddg_synth(*, model, contents, config):
+        del model, contents, config
+        nonlocal call_count
+        call_count += 1
+        if call_count % 2 == 1:
+            # First call simulates Gemini ignoring search instruction (no grounding_metadata)
+            yield _make_mock_sdk_response(text="Guessing without searching.", include_metadata=False)
+        else:
+            yield _make_mock_sdk_response(text="Grounded via fallback synthesis.", include_metadata=False)
+
+    provider = GeminiChatProvider(api_key="AIzaFakeKey123")
+    monkeypatch.setattr(
+        provider,
+        "_create_genai_client",
+        lambda: SimpleNamespace(
+            models=SimpleNamespace(generate_content_stream=fake_ungrounded_then_ddg_synth)
+        ),
+    )
+
+    ddg_queries: list[str] = []
+
+    class _FakeDdgProvider:
+        def search(self, *, query: str, model: str = "", **_kw):
+            del model
+            ddg_queries.append(query)
+            from kairo_api.ai.search import (
+                SearchResponse,
+                SearchResultItem,
+                make_web_citation,
+            )
+
+            cit = make_web_citation(title="FastAPI Release", url="https://fastapi.tiangolo.com/release-notes/")
+            assert cit is not None
+            return SearchResponse(
+                provider_used="duckduckgo",
+                queries=[query],
+                answer_text="FastAPI 0.115 notes",
+                results=[SearchResultItem(title="FastAPI Release", url=cit.url, snippet="FastAPI 0.115", source="duckduckgo")],
+                citations=[cit],
+                grounding_used=False,
+                fallback_used=True,
+            )
+
+    google_provider = GoogleSearchGroundingProvider(
+        api_key="AIzaFakeKey123",
+        client_factory=_mock_client_factory(generate_fn=lambda **_kw: _make_mock_sdk_response(include_metadata=False)),
+    )
+    fallback_service = SearchService(
+        google_provider=google_provider,
+        duckduckgo_provider=_FakeDdgProvider(),  # type: ignore[arg-type]
+        fallback_enabled=True,
+    )
+
+    # Manual `/search ...` prompt enforces search even when force_web_search=False
+    chunks_manual = list(
+        provider.stream(
+            model="gemini-2.5-flash",
+            messages=[{"role": "user", "content": "/search FastAPI latest release"}],
+            tools=[web_spec],
+            search_mode="manual",
+            force_web_search=False,
+            fallback_enabled=True,
+            search_service=fallback_service,
+        )
+    )
+    assert ddg_queries == ["FastAPI latest release"]
+    assert "".join(c.delta for c in chunks_manual) == "Grounded via fallback synthesis."
+    assert any(c.tool_call and c.tool_call["tool_name"] == "web_search" for c in chunks_manual)
+    assert any(c.citations and c.citations[0]["url"] == "https://fastapi.tiangolo.com/release-notes/" for c in chunks_manual)
+
+    # Always mode with fallback_enabled=False fails loudly instead of silently returning ungrounded text
+    call_count = 0
+    with pytest.raises(SearchProviderError) as exc_always:
+        list(
+            provider.stream(
+                model="gemini-2.5-flash",
+                messages=[{"role": "user", "content": "What changed in Python 3.14?"}],
+                tools=[web_spec],
+                search_mode="always",
+                fallback_enabled=False,
+                search_service=SearchService(
+                    google_provider=google_provider,
+                    duckduckgo_provider=_FakeDdgProvider(),  # type: ignore[arg-type]
+                    fallback_enabled=False,
+                ),
+            )
+        )
+    assert exc_always.value.code == "GROUNDING_NOT_EXECUTED"
+
+
+def test_stream_sdk_turn_handles_fourth_round_tool_exhaustion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = GeminiChatProvider(api_key="AIzaFakeKey123")
+    weather_spec = get_tool_spec("get_current_weather")
+    assert weather_spec is not None
+
+    round_num = 0
+    recorded_configs: list = []
+
+    def fake_4_tool_rounds_plus_final(*, model, contents, config):
+        del model, contents
+        nonlocal round_num
+        round_num += 1
+        recorded_configs.append(config)
+        if round_num <= 4:
+            part = SimpleNamespace(
+                thought=False,
+                function_call=SimpleNamespace(name="get_current_weather", args={"location": f"City{round_num}"}),
+                text=None,
+            )
+            yield SimpleNamespace(
+                text=None,
+                candidates=[SimpleNamespace(content=SimpleNamespace(parts=[part]), grounding_metadata=None)],
+                usage_metadata=SimpleNamespace(prompt_token_count=10, candidates_token_count=5),
+            )
+        else:
+            # 5th final synthesis turn runs without custom function declarations
+            yield _make_mock_sdk_response(text="Final synthesized answer from round 4 tool data.", include_metadata=False)
+
+    monkeypatch.setattr(
+        provider,
+        "_create_genai_client",
+        lambda: SimpleNamespace(models=SimpleNamespace(generate_content_stream=fake_4_tool_rounds_plus_final)),
+    )
+
+    executed_calls: list[str] = []
+
+    def _exec(name: str, args: dict):
+        executed_calls.append(f"{name}:{args.get('location')}")
+        payload = {"location": args.get("location"), "temp": 22}
+        return SimpleNamespace(
+            id=f"tc-{len(executed_calls)}",
+            tool_name=name,
+            arguments_summary="loc",
+            duration_ms=2,
+            result=payload,
+            to_dict=lambda: {"id": f"tc-{len(executed_calls)}", "tool_name": name, "arguments_summary": "loc", "duration_ms": 2},
+        )
+
+    chunks = list(
+        provider.stream(
+            model="gemini-2.5-flash",
+            messages=[{"role": "user", "content": "Check weather across 4 cities"}],
+            tools=[weather_spec],
+            tool_executor=_exec,
+            search_mode="manual",
+        )
+    )
+    assert round_num == 5
+    assert len(executed_calls) == 4
+    assert recorded_configs[4].tools is None
+    assert "".join(c.delta for c in chunks) == "Final synthesized answer from round 4 tool data."
+    assert chunks[-1].input_tokens > 0
+
+    # When even final synthesis produces empty text after 4 tool rounds, raise controlled AppError
+    empty_round = 0
+
+    def fake_always_empty_after_calls(*, model, contents, config):
+        del model, contents, config
+        nonlocal empty_round
+        empty_round += 1
+        if empty_round <= 4:
+            part = SimpleNamespace(
+                thought=False,
+                function_call=SimpleNamespace(name="get_current_weather", args={"location": "X"}),
+                text=None,
+            )
+            yield SimpleNamespace(
+                text=None,
+                candidates=[SimpleNamespace(content=SimpleNamespace(parts=[part]), grounding_metadata=None)],
+                usage_metadata=SimpleNamespace(prompt_token_count=5, candidates_token_count=2),
+            )
+        else:
+            yield SimpleNamespace(
+                text="",
+                candidates=[SimpleNamespace(content=SimpleNamespace(parts=[]), grounding_metadata=None)],
+                usage_metadata=SimpleNamespace(prompt_token_count=5, candidates_token_count=0),
+            )
+
+    monkeypatch.setattr(
+        provider,
+        "_create_genai_client",
+        lambda: SimpleNamespace(models=SimpleNamespace(generate_content_stream=fake_always_empty_after_calls)),
+    )
+    with pytest.raises(AppError) as exc_limit:
+        list(
+            provider.stream(
+                model="gemini-2.5-flash",
+                messages=[{"role": "user", "content": "Loop"}],
+                tools=[weather_spec],
+                tool_executor=_exec,
+                search_mode="manual",
+            )
+        )
+    assert exc_limit.value.code == "TOOL_ROUND_LIMIT_EXCEEDED"
+

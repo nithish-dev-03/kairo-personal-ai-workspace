@@ -87,6 +87,7 @@ def validate_safe_external_url(raw_url: str | None) -> str | None:
         # Require at least one dot for non-IP hostnames to block single-label internal services
         if "." not in hostname:
             return None
+        host_part = hostname
     else:
         if (
             ip_addr.is_private
@@ -97,9 +98,17 @@ def validate_safe_external_url(raw_url: str | None) -> str | None:
             or ip_addr.is_unspecified
         ):
             return None
+        host_part = f"[{hostname}]" if isinstance(ip_addr, ipaddress.IPv6Address) else hostname
 
-    port_suffix = f":{parsed.port}" if parsed.port else ""
-    normalized_netloc = f"{hostname}{port_suffix}"
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if port is not None and not (1 <= port <= 65535):
+        return None
+
+    port_suffix = f":{port}" if port else ""
+    normalized_netloc = f"{host_part}{port_suffix}"
     return urlunsplit((scheme, normalized_netloc, parsed.path or "", parsed.query, parsed.fragment))
 
 

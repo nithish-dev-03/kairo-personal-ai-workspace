@@ -18,9 +18,11 @@ from kairo_api.ai.search.duckduckgo import DuckDuckGoSearchProvider
 from kairo_api.ai.search.google_grounding import (
     ExtractedGroundingData,
     GoogleSearchGroundingProvider,
+    clear_grounding_capability_cache,
     extract_grounding_metadata,
     is_grounding_supported_model,
     map_grounding_exception,
+    record_grounding_capability,
     supports_combined_function_calling,
 )
 from kairo_api.ai.search.service import SearchService
@@ -37,6 +39,7 @@ __all__ = [
     "SearchResultItem",
     "SearchService",
     "WebCitation",
+    "clear_grounding_capability_cache",
     "dedupe_web_citations",
     "extract_domain",
     "extract_grounding_metadata",
@@ -45,6 +48,7 @@ __all__ = [
     "map_grounding_exception",
     "merge_citation_dicts",
     "normalize_url_key",
+    "record_grounding_capability",
     "sanitize_web_text",
     "supports_combined_function_calling",
     "validate_safe_external_url",
