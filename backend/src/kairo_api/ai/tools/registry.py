@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from kairo_api.ai.tools.location import ToolExecutionContext, get_current_location
 from kairo_api.ai.tools.weather import get_current_weather
+from kairo_api.ai.tools.web_search import web_search
 
 
 @dataclass(slots=True)
@@ -97,6 +98,35 @@ TOOL_REGISTRY: dict[str, WorkspaceToolSpec] = {
             "required": [],
         },
         handler=get_current_weather,
+    ),
+    "web_search": WorkspaceToolSpec(
+        id="web_search",
+        name="Web Search",
+        description=(
+            "Search the live web for current events, recent documentation, "
+            "facts, tutorials, and external reference URLs."
+        ),
+        category="Search & Web",
+        default_enabled=True,
+        parameters_schema={
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Search query keywords or phrase to look up on the web.",
+                },
+                "max_results": {
+                    "type": "integer",
+                    "description": "Maximum number of results to return (1-10, default 5).",
+                },
+                "region": {
+                    "type": "string",
+                    "description": "Optional search region code such as 'wt-wt', 'us-en', or 'in-en'.",
+                },
+            },
+            "required": ["query"],
+        },
+        handler=web_search,
     ),
 }
 

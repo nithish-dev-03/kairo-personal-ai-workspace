@@ -22,6 +22,10 @@ _WEATHER_QUERY_RE = re.compile(
 _CITY_IN_QUERY_RE = re.compile(
     r"\b(?:in|for)\s+([A-Z][a-zA-Z\s]{1,32}?)(?:[?.!,]|$)",
 )
+_WEB_SEARCH_QUERY_RE = re.compile(
+    r"\b(search the web|web search|search online|look up online|latest news|find online)\b",
+    re.IGNORECASE,
+)
 
 
 class FakeChatProvider:
@@ -74,6 +78,17 @@ class FakeChatProvider:
             executed_calls.append(trace.to_dict())
             formatted = str(trace.result.get("formatted") or trace.result)
             reply_parts.append(f"Current weather — {formatted}.")
+
+        if (
+            tool_executor is not None
+            and "web_search" in enabled_ids
+            and _WEB_SEARCH_QUERY_RE.search(last_user_message)
+        ):
+            search_query = _WEB_SEARCH_QUERY_RE.sub("", last_user_message).strip(" :?!.") or last_user_message
+            trace = tool_executor("web_search", {"query": search_query, "max_results": 3})
+            executed_calls.append(trace.to_dict())
+            formatted = str(trace.result.get("formatted") or trace.result)
+            reply_parts.append(f"Web search results:\n{formatted}")
 
         if reply_parts:
             return " ".join(reply_parts), len(last_user_message.split()), executed_calls

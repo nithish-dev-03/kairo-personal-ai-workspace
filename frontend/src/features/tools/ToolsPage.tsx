@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   CloudSun,
   Compass,
+  Globe,
   MapPin,
   Play,
   RefreshCw,
@@ -19,6 +20,16 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import type { ToolTestExecutionResult } from '@/types';
+
+function defaultTestArgsForTool(toolId: string): string {
+  if (toolId === 'web_search') {
+    return JSON.stringify({ query: 'FastAPI Python', max_results: 5 }, null, 2);
+  }
+  if (toolId === 'get_current_weather') {
+    return JSON.stringify({ unit: 'celsius' }, null, 2);
+  }
+  return '{}';
+}
 
 export function ToolsPage() {
   const workspaceTools = useWorkspaceStore((s) => s.workspaceTools);
@@ -211,6 +222,7 @@ export function ToolsPage() {
                   key={tool.id}
                   onClick={() => {
                     setSelectedToolId(tool.id);
+                    setTestArgsJson(defaultTestArgsForTool(tool.id));
                     setTestOutput(null);
                   }}
                   className={cn(
@@ -225,6 +237,8 @@ export function ToolsPage() {
                           <Compass className="h-4 w-4" />
                         ) : tool.id === 'get_current_weather' ? (
                           <CloudSun className="h-4 w-4" />
+                        ) : tool.id === 'web_search' ? (
+                          <Globe className="h-4 w-4" />
                         ) : (
                           <Wrench className="h-4 w-4" />
                         )}

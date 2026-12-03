@@ -8,6 +8,7 @@ from kairo_api.ai.tools.registry import (
     list_tool_specs,
 )
 from kairo_api.ai.tools.weather import get_current_weather
+from kairo_api.ai.tools.web_search import web_search
 
 __all__ = [
     "TOOL_REGISTRY",
@@ -19,4 +20,5 @@ __all__ = [
     "get_current_weather",
     "get_tool_spec",
     "list_tool_specs",
+    "web_search",
 ]

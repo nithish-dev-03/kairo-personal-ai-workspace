@@ -107,6 +107,15 @@ describe('Tools Management & Context Inspector Checkboxes', () => {
               parameters_schema: { type: 'object', properties: { location: { type: 'string' } } },
               config: {},
             },
+            {
+              id: 'web_search',
+              name: 'Web Search',
+              description: 'Search the live web for documentation, facts, and links.',
+              category: 'Search & Web',
+              enabled: true,
+              parameters_schema: { type: 'object', properties: { query: { type: 'string' } } },
+              config: {},
+            },
           ]),
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
@@ -157,6 +166,7 @@ describe('Tools Management & Context Inspector Checkboxes', () => {
 
     expect(await screen.findByText('get_current_location')).toBeInTheDocument();
     expect(screen.getByText('get_current_weather')).toBeInTheDocument();
+    expect(screen.getByText('web_search')).toBeInTheDocument();
 
     const checkbox = screen.getByRole('checkbox', { name: 'Enable Location Getter' });
     expect(checkbox).toHaveAttribute('aria-checked', 'true');
@@ -226,6 +236,15 @@ describe('Tools Management & Context Inspector Checkboxes', () => {
               category: 'Context & Geo',
               enabled: true,
               parameters_schema: { type: 'object', properties: { location: { type: 'string' } } },
+              config: {},
+            },
+            {
+              id: 'web_search',
+              name: 'Web Search',
+              description: 'Search the live web for documentation, facts, and links.',
+              category: 'Search & Web',
+              enabled: true,
+              parameters_schema: { type: 'object', properties: { query: { type: 'string' } } },
               config: {},
             },
           ]),
@@ -339,10 +358,14 @@ describe('Tools Management & Context Inspector Checkboxes', () => {
     const weatherCheckbox = await screen.findByRole('checkbox', {
       name: 'Weather',
     });
+    const webSearchCheckbox = await screen.findByRole('checkbox', {
+      name: 'Web Search',
+    });
     expect(inspectorCheckbox).toHaveAttribute('aria-checked', 'true');
     expect(weatherCheckbox).toHaveAttribute('aria-checked', 'true');
+    expect(webSearchCheckbox).toHaveAttribute('aria-checked', 'true');
 
-    // Submit message while enabled -> sends both tools & renders badge
+    // Submit message while enabled -> sends all tools & renders badge
     const textarea = screen.getByPlaceholderText(/ask kairo anything/i);
     await user.type(textarea, 'Where am I?{Enter}');
 
@@ -351,9 +374,10 @@ describe('Tools Management & Context Inspector Checkboxes', () => {
     expect(chatPayloads[0]?.enabled_tools).toEqual([
       'get_current_location',
       'get_current_weather',
+      'web_search',
     ]);
 
-    // Uncheck Location Getter in Context Inspector -> next message sends only get_current_weather
+    // Uncheck Location Getter in Context Inspector -> next message omits get_current_location
     await user.click(inspectorCheckbox);
     await waitFor(() => {
       expect(inspectorCheckbox).toHaveAttribute('aria-checked', 'false');
@@ -363,6 +387,6 @@ describe('Tools Management & Context Inspector Checkboxes', () => {
     await waitFor(() => {
       expect(chatPayloads).toHaveLength(2);
     });
-    expect(chatPayloads[1]?.enabled_tools).toEqual(['get_current_weather']);
+    expect(chatPayloads[1]?.enabled_tools).toEqual(['get_current_weather', 'web_search']);
   }, 15_000);
 });

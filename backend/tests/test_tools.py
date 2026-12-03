@@ -209,3 +209,69 @@ def test_weather_tool_listing_test_endpoint_and_chat_toggle(client: TestClient) 
     )
     assert res_disabled.status_code == 200
     assert res_disabled.json()["tool_calls"] == []
+
+
+def test_web_search_tool_listing_test_endpoint_and_chat_toggle(client: TestClient) -> None:
+    alice = register_and_login(client, email="alice-websearch@example.com")
+
+    tools = client.get("/api/v1/tools", headers=auth_headers(alice["access_token"])).json()
+    search_tool = next(item for item in tools if item["id"] == "web_search")
+    assert search_tool["name"] == "Web Search"
+    assert search_tool["enabled"] is True
+
+    test_res = client.post(
+        "/api/v1/tools/web_search/test",
+        headers=auth_headers(alice["access_token"]),
+        json={"args": {"query": "FastAPI Lifespan", "max_results": 2}},
+    )
+    assert test_res.status_code == 200
+    body = test_res.json()
+    assert body["tool_id"] == "web_search"
+    assert body["result"]["query"] == "FastAPI Lifespan"
+    assert body["result"]["total_results"] == 2
+    assert len(body["result"]["results"]) == 2
+
+    empty_res = client.post(
+        "/api/v1/tools/web_search/test",
+        headers=auth_headers(alice["access_token"]),
+        json={"args": {"query": "   "}},
+    )
+    assert empty_res.status_code == 200
+    assert "error" in empty_res.json()["result"]
+
+    conv_res = client.post(
+        "/api/v1/conversations",
+        headers=auth_headers(alice["access_token"]),
+        json={"title": "Search chat", "model": "test-model"},
+    )
+    assert conv_res.status_code == 201
+    conv_id = conv_res.json()["id"]
+
+    res_search = client.post(
+        "/api/v1/chat",
+        headers=auth_headers(alice["access_token"]),
+        json={
+            "conversation_id": conv_id,
+            "message": "Search the web for FastAPI SSE streaming",
+            "model": "test-model",
+            "enabled_tools": ["web_search"],
+        },
+    )
+    assert res_search.status_code == 200
+    chat_body = res_search.json()
+    assert len(chat_body["tool_calls"]) == 1
+    assert chat_body["tool_calls"][0]["tool_name"] == "web_search"
+    assert "FastAPI SSE streaming" in chat_body["content"]
+
+    res_disabled = client.post(
+        "/api/v1/chat",
+        headers=auth_headers(alice["access_token"]),
+        json={
+            "conversation_id": conv_id,
+            "message": "Search the web for FastAPI SSE streaming",
+            "model": "test-model",
+            "enabled_tools": [],
+        },
+    )
+    assert res_disabled.status_code == 200
+    assert res_disabled.json()["tool_calls"] == []

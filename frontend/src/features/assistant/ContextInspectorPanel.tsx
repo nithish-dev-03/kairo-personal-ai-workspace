@@ -5,6 +5,7 @@ import {
   CloudSun,
   Compass,
   FileText,
+  Globe,
   MapPin,
   PanelRightClose,
   Search,
@@ -296,6 +297,8 @@ export function ContextInspectorPanel({
                                 <Compass className="h-3 w-3 shrink-0 text-primary" />
                               ) : tool.id === 'get_current_weather' ? (
                                 <CloudSun className="h-3 w-3 shrink-0 text-primary" />
+                              ) : tool.id === 'web_search' ? (
+                                <Globe className="h-3 w-3 shrink-0 text-primary" />
                               ) : (
                                 <Wrench className="h-3 w-3 shrink-0 text-primary" />
                               )}
