@@ -7,6 +7,7 @@ from kairo_api.services.notification_service import NotificationService
 from kairo_api.services.provider_service import ProviderService
 from kairo_api.services.task_service import TaskService
 from kairo_api.services.tool_service import ToolService
+from kairo_api.services.workflow_service import WorkflowService
 
 __all__ = [
     "AuthService",
@@ -18,4 +19,5 @@ __all__ = [
     "ProviderService",
     "TaskService",
     "ToolService",
+    "WorkflowService",
 ]

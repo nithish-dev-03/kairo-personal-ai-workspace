@@ -26,6 +26,7 @@ from kairo_api.routes.tasks import tasks_router
 from kairo_api.routes.tools import tools_router
 from kairo_api.routes.users import user_router
 from kairo_api.routes.voice import voice_router
+from kairo_api.routes.workflows import workflows_router
 
 settings = get_settings()
 configure_logging(settings.log_level)
@@ -73,6 +74,7 @@ app.include_router(provider_router)
 app.include_router(tasks_router)
 app.include_router(memories_router)
 app.include_router(tools_router)
+app.include_router(workflows_router)
 app.include_router(core_router)
 app.include_router(chat_router)
 app.include_router(voice_router)

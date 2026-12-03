@@ -570,3 +570,108 @@ class GoogleModelResponse(APIModel):
 
 class GoogleModelsResponse(APIModel):
     models: list[GoogleModelResponse]
+
+
+# --- Workflows ---
+
+
+WorkflowNodeKind = Literal[
+    "trigger",
+    "memory",
+    "knowledge",
+    "orchestrator",
+    "agent",
+    "tool",
+    "approval",
+    "output",
+]
+
+
+class WorkflowNodePosition(APIModel):
+    x: float = 0
+    y: float = 0
+
+
+class WorkflowNodePayload(APIModel):
+    id: str = Field(min_length=1, max_length=80)
+    kind: WorkflowNodeKind
+    title: str = Field(min_length=1, max_length=120)
+    subtitle: str = Field(default="", max_length=240)
+    position: WorkflowNodePosition = Field(default_factory=WorkflowNodePosition)
+    config: dict = Field(default_factory=dict)
+
+
+class WorkflowEdgePayload(APIModel):
+    id: str = Field(min_length=1, max_length=80)
+    source: str = Field(min_length=1, max_length=80)
+    target: str = Field(min_length=1, max_length=80)
+    animated: bool = True
+
+
+class WorkflowCreate(APIModel):
+    name: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=1000)
+    model: str = Field(default="", max_length=120)
+    nodes: list[WorkflowNodePayload] = Field(default_factory=list, max_length=40)
+    edges: list[WorkflowEdgePayload] = Field(default_factory=list, max_length=80)
+    enabled: bool = True
+
+
+class WorkflowUpdate(APIModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=1000)
+    model: str | None = Field(default=None, max_length=120)
+    nodes: list[WorkflowNodePayload] | None = Field(default=None, max_length=40)
+    edges: list[WorkflowEdgePayload] | None = Field(default=None, max_length=80)
+    enabled: bool | None = None
+
+
+class WorkflowResponse(APIModel):
+    id: str
+    name: str
+    description: str
+    model: str
+    nodes: list[WorkflowNodePayload] = Field(default_factory=list)
+    edges: list[WorkflowEdgePayload] = Field(default_factory=list)
+    enabled: bool
+    last_run_status: str | None = None
+    last_run_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class WorkflowRunRequest(APIModel):
+    input_text: str = Field(min_length=1, max_length=8000)
+    model: str = Field(default="", max_length=120)
+    client_timezone: str | None = Field(default=None, max_length=100)
+    client_location: str | None = Field(default=None, max_length=200)
+
+
+class WorkflowApprovalRequest(APIModel):
+    approved: bool = True
+    note: str = Field(default="", max_length=1000)
+
+
+class WorkflowRunLogResponse(APIModel):
+    id: str
+    timestamp: str
+    node_code: str
+    message: str
+    level: Literal["info", "success", "warning", "error"] = "info"
+
+
+class WorkflowRunResponse(APIModel):
+    id: str
+    workflow_id: str
+    status: Literal["running", "waiting_approval", "completed", "failed", "rejected"]
+    input_text: str
+    output_text: str = ""
+    model: str = ""
+    node_states: dict = Field(default_factory=dict)
+    logs: list[WorkflowRunLogResponse] = Field(default_factory=list)
+    citations: list[ChatCitation] = Field(default_factory=list)
+    tool_calls: list[ToolCallBadgeResponse] = Field(default_factory=list)
+    pending_node_id: str | None = None
+    duration_ms: int = 0
+    started_at: datetime
+    completed_at: datetime | None = None

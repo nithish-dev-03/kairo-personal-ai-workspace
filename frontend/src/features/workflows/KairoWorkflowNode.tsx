@@ -1,5 +1,7 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import {
+  AlertCircle,
+  BookOpen,
   Bot,
   CheckCircle2,
   Database,
@@ -11,10 +13,12 @@ import {
   Zap,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import type { WorkflowNodeData } from '@/types';
+import type { WorkflowNodeData, WorkflowNodeKind } from '@/types';
 
-const KIND_ICONS = {
+const KIND_ICONS: Record<WorkflowNodeKind, typeof Bot> = {
   trigger: Zap,
+  memory: Database,
+  knowledge: BookOpen,
   orchestrator: Bot,
   agent: Globe,
   tool: Wrench,
@@ -34,6 +38,7 @@ export function KairoWorkflowNode({ data, selected }: NodeProps) {
   const isRunning = nodeData.status === 'running';
   const isWaiting = nodeData.status === 'waiting_approval';
   const isDone = nodeData.status === 'completed';
+  const isFailed = nodeData.status === 'error';
 
   return (
     <div
@@ -41,11 +46,15 @@ export function KairoWorkflowNode({ data, selected }: NodeProps) {
         'w-[215px] rounded-xl border bg-surface glass-surface p-3 transition-colors',
         selected
           ? 'border-2 border-primary bg-surface-elevated'
-          : isGatekeeper && isWaiting
-            ? 'border-warning/60'
-            : isRunning
-              ? 'border-primary/60'
-              : 'border-border'
+          : isFailed
+            ? 'border-destructive/60'
+            : isGatekeeper && isWaiting
+              ? 'border-warning/60'
+              : isRunning
+                ? 'border-primary/60'
+                : isDone
+                  ? 'border-success/40'
+                  : 'border-border'
       )}
     >
       {nodeData.kind !== 'trigger' && (
@@ -82,13 +91,15 @@ export function KairoWorkflowNode({ data, selected }: NodeProps) {
           <span
             className={cn(
               'h-2 w-2 rounded-full',
-              isRunning
-                ? 'bg-primary animate-pulse'
-                : isWaiting
-                  ? 'bg-warning animate-pulse'
-                  : isDone
-                    ? 'bg-success'
-                    : 'bg-muted-foreground'
+              isFailed
+                ? 'bg-destructive'
+                : isRunning
+                  ? 'bg-primary animate-pulse'
+                  : isWaiting
+                    ? 'bg-warning animate-pulse'
+                    : isDone
+                      ? 'bg-success'
+                      : 'bg-muted-foreground'
             )}
           />
         )}
@@ -119,17 +130,20 @@ export function KairoWorkflowNode({ data, selected }: NodeProps) {
           <span
             className={cn(
               'inline-flex items-center gap-1 truncate',
-              isDone
-                ? 'text-success'
-                : isRunning
-                  ? 'text-primary'
-                  : isWaiting
-                    ? 'text-warning'
-                    : 'text-secondary-foreground'
+              isFailed
+                ? 'text-destructive'
+                : isDone
+                  ? 'text-success'
+                  : isRunning
+                    ? 'text-primary'
+                    : isWaiting
+                      ? 'text-warning'
+                      : 'text-secondary-foreground'
             )}
           >
             {isRunning && <Loader2 className="h-3 w-3 animate-spin" />}
             {isDone && <CheckCircle2 className="h-3 w-3" />}
+            {isFailed && <AlertCircle className="h-3 w-3" />}
             <span>{nodeData.footerValue}</span>
           </span>
         </div>

@@ -56,6 +56,8 @@ def test_alembic_upgrade_and_downgrade(tmp_path: Path) -> None:
         "knowledge_chunks",
         "notifications",
         "workspace_tools",
+        "workflows",
+        "workflow_runs",
     }.issubset(tables)
 
     command.downgrade(cfg, "base")

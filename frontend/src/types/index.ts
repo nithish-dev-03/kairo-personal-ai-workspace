@@ -207,9 +207,19 @@ export interface AIAgent {
   avgLatency: string;
 }
 
+export type WorkflowNodeKind =
+  | 'trigger'
+  | 'memory'
+  | 'knowledge'
+  | 'orchestrator'
+  | 'agent'
+  | 'tool'
+  | 'approval'
+  | 'output';
+
 export interface WorkflowNodeData {
   id: string;
-  kind: 'trigger' | 'orchestrator' | 'agent' | 'tool' | 'approval' | 'output';
+  kind: WorkflowNodeKind;
   title: string;
   subtitle: string;
   status: AgentStatus;
@@ -218,6 +228,7 @@ export interface WorkflowNodeData {
   footerLabel?: string;
   footerValue?: string;
   agentId?: string;
+  config?: Record<string, unknown>;
 }
 
 export interface WorkflowRunLog {
