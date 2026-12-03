@@ -17,6 +17,7 @@ dependencies = [
     "httpx>=0.28.0",
     "langchain>=1.5.2",
     "langchain-google-genai>=4.5.3",
+    "mcp>=2.3.0",
     "pgvector>=0.5.1",
     "psycopg>=3.3.9",
     "pydantic-settings>=2.10.0",

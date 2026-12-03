@@ -87,6 +87,7 @@ export function AssistantPage() {
   const setDraftPrompt = useAssistantStore((s) => s.setDraftPrompt);
   const initialize = useAssistantStore((s) => s.initialize);
   const sendMessage = useAssistantStore((s) => s.sendMessage);
+  const resolvePendingConfirmation = useAssistantStore((s) => s.resolvePendingConfirmation);
   const regenerateLastResponse = useAssistantStore((s) => s.regenerateLastResponse);
   const setConversationModel = useAssistantStore((s) => s.setConversationModel);
   const setMessageFeedback = useAssistantStore((s) => s.setMessageFeedback);
@@ -490,6 +491,16 @@ export function AssistantPage() {
               toast.success('Forked into a new local thread');
             }}
             onSelectSuggestion={(text) => void sendMessage(text)}
+            onResolveConfirmation={(msgId, token, approved, toolName) =>
+              activeConv &&
+              void resolvePendingConfirmation(
+                activeConv.id,
+                msgId,
+                token,
+                approved,
+                toolName,
+              )
+            }
           />
 
           {/* Bottom Composer */}

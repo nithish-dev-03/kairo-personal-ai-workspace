@@ -53,6 +53,19 @@ import {
 } from '@/services/tasksApi';
 import { fetchCurrentUser, updateCurrentUser } from '@/services/userApi';
 import {
+  bulkUpdateGitHubTools,
+  connectGitHubPat,
+  disconnectGitHubIntegration,
+  discoverGitHubTools,
+  fetchGitHubIntegration,
+  fetchIntegrationsOverview,
+  updateGitHubSettings,
+  updateGitHubTool,
+  verifyGitHubIntegration,
+  type GitHubIntegrationDetailResponse,
+  type IntegrationsOverviewResponse,
+} from '@/services/integrationsApi';
+import {
   fetchTools,
   testWorkspaceTool,
   updateWorkspaceTool,
@@ -525,6 +538,28 @@ interface WorkspaceState {
     args?: Record<string, unknown>,
   ) => Promise<ToolTestExecutionResult>;
   detectBrowserLocation: () => Promise<ClientLocationSnapshot | null>;
+
+  // External MCP Integrations (GitHub)
+  integrationsOverview: IntegrationsOverviewResponse | null;
+  githubDetail: GitHubIntegrationDetailResponse | null;
+  integrationsLoading: boolean;
+  integrationsLoaded: boolean;
+  integrationsError: string | null;
+  loadIntegrations: () => Promise<void>;
+  loadGitHubDetail: () => Promise<GitHubIntegrationDetailResponse | null>;
+  connectGitHubWithPat: (
+    token: string,
+    readonlyMode?: boolean,
+  ) => Promise<GitHubIntegrationDetailResponse>;
+  verifyGitHub: () => Promise<void>;
+  discoverGitHub: () => Promise<void>;
+  toggleGitHubTool: (toolId: string, enabled: boolean) => Promise<void>;
+  bulkGitHubTools: (
+    action: 'enable_readonly' | 'disable_all',
+    readonlyMode?: boolean,
+  ) => Promise<void>;
+  updateGitHubReadonlyMode: (readonlyMode: boolean) => Promise<void>;
+  disconnectGitHubAccount: () => Promise<void>;
 }
 
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
@@ -557,6 +592,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       get().loadKnowledge(),
       get().loadNotifications(),
       get().loadTools(),
+      get().loadGitHubDetail(),
     ]);
 
     const rejected = results.find((r) => r.status === 'rejected');
@@ -608,6 +644,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       clientLocation: null,
       browserLocationStatus: 'idle',
       browserLocationError: null,
+      integrationsOverview: null,
+      githubDetail: null,
+      integrationsLoading: false,
+      integrationsLoaded: false,
+      integrationsError: null,
     }),
 
   user: DEFAULT_USER,
@@ -1374,5 +1415,134 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         { enableHighAccuracy: false, timeout: 10_000, maximumAge: 300_000 },
       );
     });
+  },
+
+  integrationsOverview: null,
+  githubDetail: null,
+  integrationsLoading: false,
+  integrationsLoaded: false,
+  integrationsError: null,
+
+  loadIntegrations: async () => {
+    set({ integrationsLoading: true, integrationsError: null });
+    try {
+      const overview = await fetchIntegrationsOverview();
+      set({
+        integrationsOverview: overview,
+        integrationsLoading: false,
+        integrationsLoaded: true,
+      });
+    } catch (err) {
+      set({
+        integrationsLoading: false,
+        integrationsLoaded: true,
+        integrationsError:
+          err instanceof Error ? err.message : 'Failed to load integrations',
+      });
+    }
+  },
+
+  loadGitHubDetail: async () => {
+    try {
+      const detail = await fetchGitHubIntegration();
+      set((s) => ({
+        githubDetail: detail,
+        integrationsLoaded: true,
+        integrationsOverview: s.integrationsOverview
+          ? { ...s.integrationsOverview, github: detail.integration }
+          : s.integrationsOverview,
+      }));
+      return detail;
+    } catch {
+      return null;
+    }
+  },
+
+  connectGitHubWithPat: async (token, readonlyMode = true) => {
+    const detail = await connectGitHubPat(token, readonlyMode);
+    set((s) => ({
+      githubDetail: detail,
+      integrationsLoaded: true,
+      integrationsError: null,
+      integrationsOverview: s.integrationsOverview
+        ? { ...s.integrationsOverview, github: detail.integration }
+        : s.integrationsOverview,
+    }));
+    return detail;
+  },
+
+  verifyGitHub: async () => {
+    await verifyGitHubIntegration();
+    await Promise.all([get().loadIntegrations(), get().loadGitHubDetail()]);
+  },
+
+  discoverGitHub: async () => {
+    await discoverGitHubTools();
+    await Promise.all([get().loadIntegrations(), get().loadGitHubDetail()]);
+  },
+
+  toggleGitHubTool: async (toolId, enabled) => {
+    const updated = await updateGitHubTool(toolId, enabled);
+    set((s) => {
+      if (!s.githubDetail) return s;
+      const nextTools = s.githubDetail.tools.map((t) =>
+        t.id === toolId ? updated : t,
+      );
+      const nextSummary = {
+        ...s.githubDetail.integration,
+        enabled_tools_count: nextTools.filter((t) => t.enabled).length,
+      };
+      return {
+        githubDetail: {
+          ...s.githubDetail,
+          integration: nextSummary,
+          tools: nextTools,
+        },
+        integrationsOverview: s.integrationsOverview
+          ? { ...s.integrationsOverview, github: nextSummary }
+          : s.integrationsOverview,
+      };
+    });
+  },
+
+  bulkGitHubTools: async (action, readonlyMode) => {
+    const detail = await bulkUpdateGitHubTools(action, readonlyMode);
+    set((s) => ({
+      githubDetail: detail,
+      integrationsOverview: s.integrationsOverview
+        ? { ...s.integrationsOverview, github: detail.integration }
+        : s.integrationsOverview,
+    }));
+  },
+
+  updateGitHubReadonlyMode: async (readonlyMode) => {
+    const detail = await updateGitHubSettings(readonlyMode);
+    set((s) => ({
+      githubDetail: detail,
+      integrationsOverview: s.integrationsOverview
+        ? { ...s.integrationsOverview, github: detail.integration }
+        : s.integrationsOverview,
+    }));
+  },
+
+  disconnectGitHubAccount: async () => {
+    const summary = await disconnectGitHubIntegration();
+    set((s) => ({
+      githubDetail: {
+        integration: summary,
+        tools: [],
+        activity: [],
+        permissions_summary: {
+          access_level: 'not_connected',
+          readonly_mode: true,
+          read_tools_enabled: 0,
+          write_tools_enabled: 0,
+          admin_tools_enabled: 0,
+        },
+      },
+      integrationsOverview: s.integrationsOverview
+        ? { ...s.integrationsOverview, github: summary }
+        : s.integrationsOverview,
+    }));
   },
 }));

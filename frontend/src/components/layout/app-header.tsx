@@ -1,5 +1,5 @@
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { Bell, Menu, Mic, Search, Sparkles } from 'lucide-react';
+import { Bell, Menu, Mic, Plug, Search, Sparkles } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -12,7 +12,17 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import { PRIMARY_NAV_ITEMS, ROUTE_TITLES } from './nav-items';
 
-const HEADER_PILL_ROUTES = PRIMARY_NAV_ITEMS.slice(0, 6);
+const HEADER_PILL_ROUTES = PRIMARY_NAV_ITEMS.filter((item) =>
+  [
+    'Overview',
+    'AI Assistant',
+    'Memory',
+    'Knowledge Base',
+    'Tasks',
+    'Workflows',
+    'Integrations',
+  ].includes(item.label)
+);
 
 /**
  * Top workspace header with luminous pill tabs, Command Palette trigger (⌘K),
@@ -132,6 +142,15 @@ export function AppHeader() {
         >
           <span className={cn('h-1.5 w-1.5 rounded-full', statusConfig.dot)} />
           <span>{statusConfig.label}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate('/integrations')}
+          className="flex xl:hidden h-8 items-center gap-1.5 rounded-full border border-border bg-surface-elevated glass-control px-3 text-xs font-medium text-foreground transition-colors hover:border-white/25"
+        >
+          <Plug className="h-3.5 w-3.5 text-primary" />
+          <span className="hidden sm:inline">Integrations</span>
         </button>
 
         <button

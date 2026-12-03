@@ -8,6 +8,7 @@ import { LoginPage } from '@/features/auth/LoginPage';
 import { RegisterPage } from '@/features/auth/RegisterPage';
 import { ResetPasswordPage } from '@/features/auth/ResetPasswordPage';
 import { DashboardPage } from '@/features/dashboard/DashboardPage';
+import { GitHubIntegrationDetails } from '@/features/integrations/GitHubIntegrationDetails';
 import { IntegrationsPage } from '@/features/integrations/IntegrationsPage';
 import { KnowledgePage } from '@/features/knowledge-base/KnowledgePage';
 import { MemoryPage } from '@/features/memory/MemoryPage';
@@ -90,6 +91,7 @@ export function AppRouter() {
           <Route path="/workflows" element={<WorkflowsPage />} />
           <Route path="/tools" element={<ToolsPage />} />
           <Route path="/integrations" element={<IntegrationsPage />} />
+          <Route path="/integrations/github" element={<GitHubIntegrationDetails />} />
           <Route path="/voice" element={<VoicePage />} />
           <Route path="/analytics" element={<AnalyticsPage />} />
           <Route path="/notifications" element={<NotificationsPage />} />

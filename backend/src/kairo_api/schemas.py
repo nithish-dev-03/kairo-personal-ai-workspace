@@ -362,6 +362,16 @@ class ConversationResponse(APIModel):
     messages: list[MessageResponse] = Field(default_factory=list)
 
 
+class PendingConfirmationPayload(APIModel):
+    token: str
+    integration: str = "github"
+    tool_name: str
+    display_name: str
+    permission: Literal["read", "write", "admin"]
+    arguments: dict = Field(default_factory=dict)
+    reason: str = ""
+
+
 class ChatRequest(APIModel):
     conversation_id: str
     message: str = Field(default="", max_length=20_000)
@@ -372,6 +382,7 @@ class ChatRequest(APIModel):
     client_location: dict | None = None
     search_mode: Literal["automatic", "always", "manual"] | None = None
     force_web_search: bool = False
+    approved_action_tokens: list[str] = Field(default_factory=list, max_length=8)
 
     @model_validator(mode="after")
     def ensure_message_or_attachment(self) -> Self:
@@ -389,6 +400,7 @@ class RegenerateRequest(APIModel):
     client_location: dict | None = None
     search_mode: Literal["automatic", "always", "manual"] | None = None
     force_web_search: bool = False
+    approved_action_tokens: list[str] = Field(default_factory=list, max_length=8)
 
 
 class TokenUsage(APIModel):
@@ -404,6 +416,7 @@ class ChatResponse(APIModel):
     usage: TokenUsage
     citations: list[ChatCitation] = Field(default_factory=list)
     tool_calls: list[ToolCallBadgeResponse] = Field(default_factory=list)
+    pending_confirmations: list[PendingConfirmationPayload] = Field(default_factory=list)
 
 
 class VoiceTranscribeResponse(APIModel):

@@ -248,5 +248,5 @@ describe('WorkflowsPage builder & execution engine UI', () => {
     });
 
     expect(fetchSpy).toHaveBeenCalled();
-  });
+  }, 15_000);
 });

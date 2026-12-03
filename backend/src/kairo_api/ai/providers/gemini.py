@@ -370,6 +370,8 @@ class GeminiChatProvider:
                 if candidates and candidates[0].content and candidates[0].content.parts:
                     for part in candidates[0].content.parts:
                         if getattr(part, "thought", False):
+                            if getattr(part, "thought_signature", None) is not None:
+                                model_parts.append(part)
                             continue
                         fn_call = getattr(part, "function_call", None)
                         if collect_calls and fn_call is not None:
@@ -759,7 +761,25 @@ class GeminiChatProvider:
                     emitted_delta = True
                 yield chunk
         except SearchProviderError as exc:
-            if emitted_delta or not exc.recoverable or not fallback_enabled:
+            if emitted_delta or not exc.recoverable:
+                raise
+            # In automatic (unforced) mode with custom/MCP tools available, switch cleanly
+            # to safe function-calling orchestration instead of forcing web search on every prompt.
+            if not forced_search and custom_tools and tool_executor is not None:
+                logger.info(
+                    "Switching to safe custom+web tool orchestration after native grounding error: %s",
+                    exc.code,
+                )
+                yield from self._stream_sdk_turn(
+                    model=model,
+                    contents=contents,
+                    system_parts=system_parts,
+                    function_tools=tool_list,
+                    tool_executor=tool_executor,
+                    include_native_google_search=False,
+                )
+                return
+            if not fallback_enabled:
                 raise
             logger.info(
                 "Falling back to DuckDuckGo after recoverable Google Search stream error: %s",

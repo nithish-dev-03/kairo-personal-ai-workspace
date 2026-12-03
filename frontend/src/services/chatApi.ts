@@ -1,4 +1,4 @@
-import type { SearchMode } from '@/types';
+import type { PendingToolConfirmation, SearchMode } from '@/types';
 import { apiRequest, apiStreamRequest } from './apiClient';
 
 export interface BackendCitation {
@@ -64,6 +64,7 @@ export interface ChatResponse {
   };
   citations: BackendCitation[];
   tool_calls?: BackendToolCall[];
+  pending_confirmations?: PendingToolConfirmation[];
 }
 
 export interface ChatToolOptions {
@@ -73,12 +74,14 @@ export interface ChatToolOptions {
   searchMode?: SearchMode;
   forceWebSearch?: boolean;
   attachments?: BackendChatAttachment[];
+  approvedActionTokens?: string[];
 }
 
 export interface StreamCallbacks {
   onDelta: (delta: string) => void;
   onToolCall?: (toolCall: BackendToolCall) => void;
   onCitations?: (citations: BackendCitation[]) => void;
+  onConfirmationRequired?: (confirmations: PendingToolConfirmation[]) => void;
   onDone?: (payload: ChatResponse) => void;
 }
 
@@ -156,6 +159,9 @@ function buildToolPayload(options?: ChatToolOptions): Record<string, unknown> {
     ...(options.searchMode ? { search_mode: options.searchMode } : {}),
     ...(options.forceWebSearch ? { force_web_search: true } : {}),
     ...(options.attachments?.length ? { attachments: options.attachments } : {}),
+    ...(options.approvedActionTokens?.length
+      ? { approved_action_tokens: options.approvedActionTokens }
+      : {}),
   };
 }
 
@@ -215,6 +221,8 @@ async function readChatSseStream(
       citations?: BackendCitation[];
       tool_call?: BackendToolCall;
       tool_calls?: BackendToolCall[];
+      confirmations?: PendingToolConfirmation[];
+      pending_confirmations?: PendingToolConfirmation[];
     };
 
     if (parsed.type === 'tool_call' && parsed.tool_call) {
@@ -222,6 +230,8 @@ async function readChatSseStream(
       callbacks.onToolCall?.(parsed.tool_call);
     } else if (parsed.type === 'citations' && Array.isArray(parsed.citations)) {
       callbacks.onCitations?.(parsed.citations);
+    } else if (parsed.type === 'confirmation_required' && Array.isArray(parsed.confirmations)) {
+      callbacks.onConfirmationRequired?.(parsed.confirmations);
     } else if (parsed.type === 'delta' && parsed.content) {
       fullContent += parsed.content;
       callbacks.onDelta(parsed.content);
@@ -236,6 +246,7 @@ async function readChatSseStream(
         usage: parsed.usage ?? { input_tokens: 0, output_tokens: 0 },
         citations: parsed.citations ?? [],
         tool_calls: parsed.tool_calls ?? collectedToolCalls,
+        pending_confirmations: parsed.pending_confirmations ?? [],
       };
       callbacks.onDone?.(finalPayload);
     }

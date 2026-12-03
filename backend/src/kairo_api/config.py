@@ -44,6 +44,14 @@ class Settings(BaseSettings):
     rate_limit_chat_per_minute: int = Field(default=30, ge=1, le=600)
     rate_limit_auth_per_minute: int = Field(default=20, ge=1, le=300)
 
+    # GitHub remote MCP & optional OAuth App credentials (never accept arbitrary URLs from users)
+    github_mcp_endpoint: str = "https://api.githubcopilot.com/mcp/"
+    github_oauth_client_id: str = ""
+    github_oauth_client_secret: str = ""
+    github_oauth_redirect_uri: str = ""
+    frontend_app_url: str = "http://localhost:5173"
+    mcp_request_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
+
     ai_provider: Literal["gemini", "fake"] = "gemini"
     auto_create_tables: bool = False
 
@@ -55,6 +63,14 @@ class Settings(BaseSettings):
         if isinstance(value, list):
             return [str(origin).strip() for origin in value if str(origin).strip()]
         return ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+    @field_validator("github_mcp_endpoint")
+    @classmethod
+    def validate_github_mcp_endpoint(cls, value: str) -> str:
+        clean = value.strip()
+        if not clean.startswith("https://api.githubcopilot.com/mcp"):
+            raise ValueError("GITHUB_MCP_ENDPOINT must point to https://api.githubcopilot.com/mcp/")
+        return clean
 
     @field_validator("encryption_key")
     @classmethod

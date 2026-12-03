@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from kairo_api.ai.chat.pipeline import ChatPipeline
 from kairo_api.ai.embeddings.base import EmbeddingProvider
+from kairo_api.ai.integrations.github import GitHubToolAdapter
 from kairo_api.ai.providers.base import ChatProvider, ToolExecutor
 from kairo_api.ai.retrieval.pgvector_retriever import PgVectorRetriever
 from kairo_api.ai.search import (
@@ -30,6 +31,7 @@ from kairo_api.schemas import (
     ChatCitation,
     ChatRequest,
     ChatResponse,
+    PendingConfirmationPayload,
     RegenerateRequest,
     TokenUsage,
     ToolCallBadgeResponse,
@@ -88,8 +90,24 @@ class ChatService:
         client_location: dict | None,
         model: str,
         requested_search_mode: SearchMode | None = None,
-    ) -> tuple[list[WorkspaceToolSpec], ToolExecutor, SearchMode, bool, SearchService]:
-        tools = self.tool_service.get_enabled_specs(requested_ids)
+        approved_action_tokens: list[str] | None = None,
+    ) -> tuple[
+        list[WorkspaceToolSpec],
+        ToolExecutor,
+        SearchMode,
+        bool,
+        SearchService,
+        list[dict],
+    ]:
+        builtin_tools = self.tool_service.get_enabled_specs(requested_ids)
+        github_adapter = GitHubToolAdapter(
+            db=self.db,
+            workspace_id=self.workspace_id,
+            user_id=self.user_id,
+        )
+        github_tools, github_row_map = github_adapter.get_enabled_specs(requested_ids)
+        tools = [*builtin_tools, *github_tools]
+
         stored_mode, fallback_enabled = self.tool_service.get_web_search_settings()
         search_mode: SearchMode = requested_search_mode or stored_mode
         search_service = self.tool_service.build_search_service(
@@ -104,8 +122,19 @@ class ChatService:
         )
 
         executed_web_queries: dict[str, ToolExecutionTrace] = {}
+        pending_confirmations: list[dict] = []
 
         def executor(tool_id: str, args: dict | None = None) -> ToolExecutionTrace:
+            if tool_id in github_row_map or tool_id.startswith("github__"):
+                return github_adapter.execute_mcp_tool(
+                    declared_tool_id=tool_id,
+                    tool_row=github_row_map.get(tool_id),
+                    context=context,
+                    args=args,
+                    approved_tokens=approved_action_tokens,
+                    pending_confirmations=pending_confirmations,
+                )
+
             if tool_id == "web_search":
                 parsed = dict(args or {})
                 query = str(parsed.get("query") or "").strip()
@@ -155,7 +184,7 @@ class ChatService:
 
             return execute_tool(tool_id, context, args)
 
-        return tools, executor, search_mode, fallback_enabled, search_service
+        return tools, executor, search_mode, fallback_enabled, search_service, pending_confirmations
 
     def _resolve_model(self, conversation: Conversation, requested: str) -> str:
         chosen = requested or conversation.model
@@ -297,6 +326,7 @@ class ChatService:
         output_tokens: int,
         citations_dicts: list[dict],
         tool_calls_dicts: list[dict],
+        pending_confirmations: list[dict] | None = None,
     ) -> ChatResponse:
         return ChatResponse(
             message_id=assistant_message.id,
@@ -309,6 +339,10 @@ class ChatService:
             ),
             citations=[ChatCitation(**c) for c in citations_dicts],
             tool_calls=[ToolCallBadgeResponse(**tc) for tc in tool_calls_dicts],
+            pending_confirmations=[
+                PendingConfirmationPayload(**item)
+                for item in (pending_confirmations or [])
+            ],
         )
 
     def respond(
@@ -318,15 +352,21 @@ class ChatService:
         client_ip: str | None = None,
     ) -> ChatResponse:
         conversation, history, model = self._prepare_turn(payload)
-        tools, tool_executor, search_mode, fallback_enabled, search_service = (
-            self._prepare_tools(
-                requested_ids=payload.enabled_tools,
-                client_ip=client_ip,
-                client_timezone=payload.client_timezone,
-                client_location=payload.client_location,
-                model=model,
-                requested_search_mode=payload.search_mode,
-            )
+        (
+            tools,
+            tool_executor,
+            search_mode,
+            fallback_enabled,
+            search_service,
+            pending_confirmations,
+        ) = self._prepare_tools(
+            requested_ids=payload.enabled_tools,
+            client_ip=client_ip,
+            client_timezone=payload.client_timezone,
+            client_location=payload.client_location,
+            model=model,
+            requested_search_mode=payload.search_mode,
+            approved_action_tokens=payload.approved_action_tokens,
         )
         generated, retrieved = self.pipeline.run(
             model=model,
@@ -366,6 +406,7 @@ class ChatService:
             output_tokens=generated.output_tokens,
             citations_dicts=citations_dicts,
             tool_calls_dicts=tool_calls_dicts,
+            pending_confirmations=pending_confirmations,
         )
 
     def regenerate(
@@ -375,15 +416,21 @@ class ChatService:
         client_ip: str | None = None,
     ) -> ChatResponse:
         conversation, history, query, model, trailing = self._prepare_regenerate(payload)
-        tools, tool_executor, search_mode, fallback_enabled, search_service = (
-            self._prepare_tools(
-                requested_ids=payload.enabled_tools,
-                client_ip=client_ip,
-                client_timezone=payload.client_timezone,
-                client_location=payload.client_location,
-                model=model,
-                requested_search_mode=payload.search_mode,
-            )
+        (
+            tools,
+            tool_executor,
+            search_mode,
+            fallback_enabled,
+            search_service,
+            pending_confirmations,
+        ) = self._prepare_tools(
+            requested_ids=payload.enabled_tools,
+            client_ip=client_ip,
+            client_timezone=payload.client_timezone,
+            client_location=payload.client_location,
+            model=model,
+            requested_search_mode=payload.search_mode,
+            approved_action_tokens=payload.approved_action_tokens,
         )
         generated, retrieved = self.pipeline.run(
             model=model,
@@ -419,6 +466,7 @@ class ChatService:
             output_tokens=generated.output_tokens,
             citations_dicts=citations_dicts,
             tool_calls_dicts=tool_calls_dicts,
+            pending_confirmations=pending_confirmations,
         )
 
     def _stream_pipeline(
@@ -435,6 +483,7 @@ class ChatService:
         fallback_enabled: bool = True,
         search_service: SearchService | None = None,
         replace_messages: list[Message] | None = None,
+        pending_confirmations: list[dict] | None = None,
     ) -> Iterator[str]:
         chunk_iter, retrieved = self.pipeline.stream(
             model=model,
@@ -489,6 +538,11 @@ class ChatService:
                     replace_messages=replace_messages,
                 )
 
+                if pending_confirmations:
+                    yield (
+                        f"data: {json.dumps({'type': 'confirmation_required', 'confirmations': pending_confirmations})}\n\n"
+                    )
+
                 done_payload = {
                     "type": "done",
                     "message_id": assistant_message.id,
@@ -501,6 +555,7 @@ class ChatService:
                     },
                     "citations": final_citations,
                     "tool_calls": tool_calls_dicts,
+                    "pending_confirmations": pending_confirmations or [],
                 }
                 yield f"data: {json.dumps(done_payload)}\n\n"
             except AppError as exc:
@@ -518,15 +573,21 @@ class ChatService:
         client_ip: str | None = None,
     ) -> Iterator[str]:
         conversation, history, model = self._prepare_turn(payload)
-        tools, tool_executor, search_mode, fallback_enabled, search_service = (
-            self._prepare_tools(
-                requested_ids=payload.enabled_tools,
-                client_ip=client_ip,
-                client_timezone=payload.client_timezone,
-                client_location=payload.client_location,
-                model=model,
-                requested_search_mode=payload.search_mode,
-            )
+        (
+            tools,
+            tool_executor,
+            search_mode,
+            fallback_enabled,
+            search_service,
+            pending_confirmations,
+        ) = self._prepare_tools(
+            requested_ids=payload.enabled_tools,
+            client_ip=client_ip,
+            client_timezone=payload.client_timezone,
+            client_location=payload.client_location,
+            model=model,
+            requested_search_mode=payload.search_mode,
+            approved_action_tokens=payload.approved_action_tokens,
         )
         return self._stream_pipeline(
             conversation=conversation,
@@ -539,6 +600,7 @@ class ChatService:
             force_web_search=payload.force_web_search,
             fallback_enabled=fallback_enabled,
             search_service=search_service,
+            pending_confirmations=pending_confirmations,
         )
 
     def stream_regenerate(
@@ -548,15 +610,21 @@ class ChatService:
         client_ip: str | None = None,
     ) -> Iterator[str]:
         conversation, history, query, model, trailing = self._prepare_regenerate(payload)
-        tools, tool_executor, search_mode, fallback_enabled, search_service = (
-            self._prepare_tools(
-                requested_ids=payload.enabled_tools,
-                client_ip=client_ip,
-                client_timezone=payload.client_timezone,
-                client_location=payload.client_location,
-                model=model,
-                requested_search_mode=payload.search_mode,
-            )
+        (
+            tools,
+            tool_executor,
+            search_mode,
+            fallback_enabled,
+            search_service,
+            pending_confirmations,
+        ) = self._prepare_tools(
+            requested_ids=payload.enabled_tools,
+            client_ip=client_ip,
+            client_timezone=payload.client_timezone,
+            client_location=payload.client_location,
+            model=model,
+            requested_search_mode=payload.search_mode,
+            approved_action_tokens=payload.approved_action_tokens,
         )
         return self._stream_pipeline(
             conversation=conversation,
@@ -570,4 +638,5 @@ class ChatService:
             fallback_enabled=fallback_enabled,
             search_service=search_service,
             replace_messages=trailing,
+            pending_confirmations=pending_confirmations,
         )

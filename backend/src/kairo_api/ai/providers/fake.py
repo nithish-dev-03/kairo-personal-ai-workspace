@@ -122,6 +122,31 @@ class FakeChatProvider:
             formatted = str(trace.result.get("formatted") or trace.result)
             reply_parts.append(f"Web search results:\n{formatted}")
 
+        github_tools = [t for t in (tools or []) if t.id.startswith("github__")]
+        if (
+            tool_executor is not None
+            and github_tools
+            and re.search(r"\b(github|repo|repository|issue|pull request|commit)\b", last_user_message, re.IGNORECASE)
+        ):
+            chosen = next(
+                (t for t in github_tools if "create_issue" in t.id and "create" in last_user_message.lower()),
+                next((t for t in github_tools if "search" in t.id or "list" in t.id), github_tools[0]),
+            )
+            sample_args: dict = (
+                {"owner": "octocat", "repo": "hello-world", "title": "Test issue"}
+                if "create_issue" in chosen.id
+                else {"query": last_user_message}
+            )
+            trace = tool_executor(chosen.id, sample_args)
+            executed_calls.append(trace.to_dict())
+            out = (
+                trace.result.get("output")
+                or trace.result.get("message")
+                or trace.result.get("error")
+                or str(trace.result)
+            )
+            reply_parts.append(f"GitHub MCP ({chosen.name}): {out}")
+
         if reply_parts:
             return " ".join(reply_parts), len(last_user_message.split()), executed_calls, web_citations
 
