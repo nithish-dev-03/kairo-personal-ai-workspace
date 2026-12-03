@@ -78,6 +78,17 @@ export interface ChatImageAttachment {
   dataUrl: string;
 }
 
+export interface PendingToolConfirmation {
+  token: string;
+  integration: string;
+  tool_name: string;
+  display_name: string;
+  permission: 'read' | 'write' | 'admin';
+  arguments: Record<string, unknown>;
+  reason: string;
+  resolved?: 'approved' | 'dismissed';
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -87,6 +98,7 @@ export interface ChatMessage {
   attachments?: ChatImageAttachment[];
   toolCalls?: ToolCallBadge[];
   citations?: CitationSource[];
+  pendingConfirmations?: PendingToolConfirmation[];
   feedback?: 'up' | 'down' | null;
 }
 

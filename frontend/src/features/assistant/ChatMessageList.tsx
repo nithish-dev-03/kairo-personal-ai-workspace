@@ -11,6 +11,7 @@ import {
   Loader2,
   Pencil,
   RefreshCw,
+  ShieldAlert,
   Square,
   Terminal,
   ThumbsDown,
@@ -63,6 +64,12 @@ interface ChatMessageListProps {
   onDeleteMessage?: (msgId: string) => Promise<void>;
   onFork: (titleHint: string) => void;
   onSelectSuggestion: (text: string) => void;
+  onResolveConfirmation?: (
+    msgId: string,
+    token: string,
+    approved: boolean,
+    toolName?: string,
+  ) => void;
 }
 
 export function ChatMessageList({
@@ -78,6 +85,7 @@ export function ChatMessageList({
   onDeleteMessage,
   onFork,
   onSelectSuggestion,
+  onResolveConfirmation,
 }: ChatMessageListProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
@@ -95,6 +103,14 @@ export function ChatMessageList({
       setEditDraft('');
     }
   }, [editingMsgId, messages]);
+
+  useEffect(() => {
+    if (isStreaming && savingEditId !== null && editingMsgId === savingEditId) {
+      setEditingMsgId(null);
+      setEditDraft('');
+      setSavingEditId(null);
+    }
+  }, [isStreaming, savingEditId, editingMsgId]);
 
   function startEditing(msg: ChatMessage) {
     if (isStreaming || savingEditId || deletingMsgId) return;
@@ -505,6 +521,71 @@ export function ChatMessageList({
                 )}
 
                 {/* Response Action Bar */}
+                {msg.pendingConfirmations && msg.pendingConfirmations.length > 0 && (
+                  <div className="space-y-2 pt-1">
+                    {msg.pendingConfirmations.map((conf) => (
+                      <div
+                        key={conf.token}
+                        className="rounded-xl border border-warning/40 bg-warning/10 p-3 space-y-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-xs font-semibold text-warning">
+                            <ShieldAlert className="h-4 w-4 shrink-0" />
+                            <span>
+                              Confirm GitHub Action: {conf.tool_name} ({conf.permission})
+                            </span>
+                          </div>
+                          {conf.resolved && (
+                            <span className="font-mono text-[10px] uppercase text-secondary-foreground">
+                              {conf.resolved}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-secondary-foreground">{conf.reason}</p>
+                        {Object.keys(conf.arguments ?? {}).length > 0 && (
+                          <pre className="max-h-24 overflow-auto rounded-md bg-sidebar p-2 font-mono text-[10px] text-foreground">
+                            {JSON.stringify(conf.arguments, null, 2)}
+                          </pre>
+                        )}
+                        {!conf.resolved && onResolveConfirmation && (
+                          <div className="flex items-center gap-2 pt-0.5">
+                            <button
+                              type="button"
+                              disabled={isStreaming}
+                              onClick={() =>
+                                onResolveConfirmation(
+                                  msg.id,
+                                  conf.token,
+                                  true,
+                                  conf.tool_name,
+                                )
+                              }
+                              className="rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                            >
+                              Approve &amp; Execute
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isStreaming}
+                              onClick={() =>
+                                onResolveConfirmation(
+                                  msg.id,
+                                  conf.token,
+                                  false,
+                                  conf.tool_name,
+                                )
+                              }
+                              className="rounded-md border border-border bg-surface px-3 py-1 text-xs text-secondary-foreground hover:text-foreground disabled:opacity-50"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {msg.content && (
                   <div className="flex flex-wrap items-center gap-1 pt-1">
                     <button

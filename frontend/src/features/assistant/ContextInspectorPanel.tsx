@@ -37,8 +37,11 @@ export function ContextInspectorPanel({
   const toolsLoading = useWorkspaceStore((s) => s.toolsLoading);
   const toolsLoaded = useWorkspaceStore((s) => s.toolsLoaded);
   const clientLocation = useWorkspaceStore((s) => s.clientLocation);
+  const githubDetail = useWorkspaceStore((s) => s.githubDetail);
   const loadTools = useWorkspaceStore((s) => s.loadTools);
+  const loadGitHubDetail = useWorkspaceStore((s) => s.loadGitHubDetail);
   const toggleTool = useWorkspaceStore((s) => s.toggleTool);
+  const toggleGitHubTool = useWorkspaceStore((s) => s.toggleGitHubTool);
   const detectBrowserLocation = useWorkspaceStore((s) => s.detectBrowserLocation);
   const conversations = useAssistantStore((s) => s.conversations);
   const activeConversationId = useAssistantStore((s) => s.activeConversationId);
@@ -48,7 +51,10 @@ export function ContextInspectorPanel({
     if (tab === 'tools' && !toolsLoaded && !toolsLoading) {
       void loadTools();
     }
-  }, [tab, toolsLoaded, toolsLoading, loadTools]);
+    if (tab === 'tools' && !githubDetail) {
+      void loadGitHubDetail();
+    }
+  }, [tab, toolsLoaded, toolsLoading, loadTools, githubDetail, loadGitHubDetail]);
 
   async function handleToggleTool(toolId: string, enabled: boolean) {
     try {
@@ -398,6 +404,92 @@ export function ContextInspectorPanel({
                     >
                       Sync GPS
                     </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-lg border border-border-subtle bg-surface p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                    GitHub MCP Tools
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => navigate('/integrations/github')}
+                      className="inline-flex items-center gap-1 text-[10px] font-medium text-primary hover:underline"
+                    >
+                      <span>
+                        {githubDetail?.integration.connection_status === 'connected'
+                          ? `Manage · @${githubDetail.integration.account_identifier}`
+                          : 'Connect'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/integrations')}
+                      className="text-[10px] text-secondary-foreground hover:text-foreground hover:underline"
+                    >
+                      Integrations
+                    </button>
+                  </div>
+                </div>
+
+                {githubDetail?.integration.connection_status !== 'connected' ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    Connect GitHub in Integrations to expose repository &amp; issue tools here.
+                  </p>
+                ) : githubDetail.tools.length === 0 ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    No GitHub MCP tools discovered yet.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                    {githubDetail.tools.map((tool) => {
+                      const blocked =
+                        githubDetail.integration.readonly_mode && !tool.is_readonly;
+                      return (
+                        <label
+                          key={tool.id}
+                          htmlFor={`inspector-gh-${tool.id}`}
+                          className={cn(
+                            'flex items-start gap-2 rounded-md bg-surface-elevated p-2',
+                            blocked ? 'opacity-50' : 'cursor-pointer hover:bg-surface-elevated/80',
+                          )}
+                        >
+                          <Checkbox
+                            id={`inspector-gh-${tool.id}`}
+                            checked={tool.enabled}
+                            disabled={blocked}
+                            onCheckedChange={(checked) =>
+                              void toggleGitHubTool(tool.id, checked === true)
+                                .then(() =>
+                                  toast.success(
+                                    `GitHub · ${tool.tool_name} ${checked === true ? 'enabled' : 'disabled'}`,
+                                  ),
+                                )
+                                .catch((err) =>
+                                  toast.error(
+                                    err instanceof Error ? err.message : 'Unable to toggle GitHub tool',
+                                  ),
+                                )
+                            }
+                            aria-label={`GitHub ${tool.tool_name}`}
+                            className="mt-0.5"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="truncate font-mono text-[11px] font-medium text-foreground">
+                                {tool.tool_name}
+                              </span>
+                              <span className="font-mono text-[9px] text-muted-foreground">
+                                {tool.permission}
+                              </span>
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
                   </div>
                 )}
               </div>

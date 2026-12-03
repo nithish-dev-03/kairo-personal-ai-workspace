@@ -59,7 +59,14 @@ interface AssistantState {
   sendMessage: (
     text: string,
     attachments?: ChatImageAttachment[],
-    options?: { forceWebSearch?: boolean },
+    options?: { forceWebSearch?: boolean; approvedActionTokens?: string[] },
+  ) => Promise<void>;
+  resolvePendingConfirmation: (
+    convId: string,
+    msgId: string,
+    token: string,
+    approved: boolean,
+    toolName?: string,
   ) => Promise<void>;
   stopStreaming: () => void;
   regenerateLastResponse: () => Promise<void>;
@@ -101,7 +108,10 @@ function mapToolCalls(rawToolCalls: BackendToolCall[] | undefined): ToolCallBadg
   }));
 }
 
-function buildChatToolOptions(forceWebSearch?: boolean): ChatToolOptions {
+function buildChatToolOptions(
+  forceWebSearch?: boolean,
+  approvedActionTokens?: string[],
+): ChatToolOptions {
   const ws = useWorkspaceStore.getState();
   const clientTimezone =
     Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
@@ -111,9 +121,19 @@ function buildChatToolOptions(forceWebSearch?: boolean): ChatToolOptions {
     rawMode === 'automatic' || rawMode === 'always' || rawMode === 'manual'
       ? rawMode
       : undefined;
+  const githubEnabledTools =
+    ws.githubDetail?.integration.connection_status === 'connected'
+      ? ws.githubDetail.tools
+          .filter((t) => t.enabled)
+          .map((t) => t.gemini_tool_name)
+      : [];
+  const enabledBuiltinTools = ws.workspaceTools
+    .filter((t) => t.enabled)
+    .map((t) => t.id);
+
   return {
-    ...(ws.toolsLoaded
-      ? { enabledTools: ws.workspaceTools.filter((t) => t.enabled).map((t) => t.id) }
+    ...(ws.toolsLoaded || githubEnabledTools.length > 0
+      ? { enabledTools: [...enabledBuiltinTools, ...githubEnabledTools] }
       : {}),
     ...(clientTimezone ? { clientTimezone } : {}),
     ...(ws.clientLocation
@@ -121,6 +141,7 @@ function buildChatToolOptions(forceWebSearch?: boolean): ChatToolOptions {
       : {}),
     ...(searchMode ? { searchMode } : {}),
     ...(forceWebSearch ? { forceWebSearch: true } : {}),
+    ...(approvedActionTokens?.length ? { approvedActionTokens } : {}),
   };
 }
 
@@ -466,14 +487,17 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
         mime_type: att.mimeType,
         data_url: att.dataUrl,
       }));
-      await streamChatMessage(
+      const doneResponse = await streamChatMessage(
         conversationId,
         messageText,
         conversation.model,
         buildStreamCallbacks(set, conversationId, streamingAssistantId),
         controller.signal,
         {
-          ...buildChatToolOptions(options?.forceWebSearch),
+          ...buildChatToolOptions(
+            options?.forceWebSearch,
+            options?.approvedActionTokens,
+          ),
           ...(serializedAttachments.length > 0
             ? { attachments: serializedAttachments }
             : {}),
@@ -482,6 +506,14 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
 
       const updatedApiConversation = await fetchConversation(conversationId);
       const updatedConversation = mapConversation(updatedApiConversation);
+      const pendingConfirmations = doneResponse.pending_confirmations ?? [];
+      if (pendingConfirmations.length > 0) {
+        updatedConversation.messages = updatedConversation.messages.map((msg, idx, arr) =>
+          msg.id === doneResponse.message_id || idx === arr.length - 1
+            ? { ...msg, pendingConfirmations }
+            : msg,
+        );
+      }
 
       set((state) => ({
         conversations: replaceConversation(state.conversations, updatedConversation),
@@ -550,7 +582,41 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
     })();
     if (lastUserIndex === -1) return;
 
-    await streamRegenerateIntoStore(set, conversation, lastUserIndex);
+    await streamRegenerateIntoStore(set, conversation, lastUserIndex).catch(
+      () => undefined,
+    );
+  },
+
+  resolvePendingConfirmation: async (convId, msgId, token, approved, toolName) => {
+    set((state) => ({
+      conversations: state.conversations.map((conv) =>
+        conv.id === convId
+          ? {
+              ...conv,
+              messages: conv.messages.map((msg) =>
+                msg.id === msgId
+                  ? {
+                      ...msg,
+                      pendingConfirmations: (msg.pendingConfirmations ?? []).map((item) =>
+                        item.token === token
+                          ? { ...item, resolved: approved ? 'approved' : 'dismissed' }
+                          : item,
+                      ),
+                    }
+                  : msg,
+              ),
+            }
+          : conv,
+      ),
+    }));
+    if (approved) {
+      const label = toolName || 'requested GitHub action';
+      await get().sendMessage(
+        `Confirmed: please proceed with executing the approved GitHub action (${label}).`,
+        [],
+        { approvedActionTokens: [token] },
+      );
+    }
   },
 }));
 
@@ -605,6 +671,25 @@ function buildStreamCallbacks(
         ),
       }));
     },
+    onConfirmationRequired: (confirmations) => {
+      set((state) => ({
+        conversations: state.conversations.map((item) =>
+          item.id === conversationId
+            ? {
+                ...item,
+                messages: item.messages.map((msg) =>
+                  msg.id === streamingMessageId
+                    ? {
+                        ...msg,
+                        pendingConfirmations: confirmations,
+                      }
+                    : msg,
+                ),
+              }
+            : item,
+        ),
+      }));
+    },
     onDelta: (delta) => {
       set((state) => ({
         conversations: state.conversations.map((item) =>
@@ -638,6 +723,10 @@ function buildStreamCallbacks(
                         citations: citations.length > 0 ? citations : undefined,
                         toolCalls:
                           toolCalls.length > 0 ? toolCalls : msg.toolCalls,
+                        pendingConfirmations:
+                          payload.pending_confirmations && payload.pending_confirmations.length > 0
+                            ? payload.pending_confirmations
+                            : msg.pendingConfirmations,
                       }
                     : msg,
                 ),
@@ -687,7 +776,7 @@ async function streamRegenerateIntoStore(
   }));
 
   try {
-    await streamRegenerateChatMessage(
+    const doneResponse = await streamRegenerateChatMessage(
       conversation.id,
       conversation.model,
       buildStreamCallbacks(set, conversation.id, streamingAssistantId),
@@ -698,6 +787,14 @@ async function streamRegenerateIntoStore(
 
     const updatedApiConversation = await fetchConversation(conversation.id);
     const updatedConversation = mapConversation(updatedApiConversation);
+    const pendingConfirmations = doneResponse.pending_confirmations ?? [];
+    if (pendingConfirmations.length > 0) {
+      updatedConversation.messages = updatedConversation.messages.map((msg, idx, arr) =>
+        msg.id === doneResponse.message_id || idx === arr.length - 1
+          ? { ...msg, pendingConfirmations }
+          : msg,
+      );
+    }
 
     set((state) => ({
       conversations: replaceConversation(state.conversations, updatedConversation),
@@ -716,5 +813,6 @@ async function streamRegenerateIntoStore(
           : item,
       ),
     }));
+    throw error;
   }
 }

@@ -58,6 +58,10 @@ def test_alembic_upgrade_and_downgrade(tmp_path: Path) -> None:
         "workspace_tools",
         "workflows",
         "workflow_runs",
+        "mcp_integrations",
+        "mcp_credentials",
+        "mcp_discovered_tools",
+        "mcp_activity_logs",
     }.issubset(tables)
 
     command.downgrade(cfg, "base")

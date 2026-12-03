@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   CheckCircle2,
   CloudSun,
@@ -6,6 +7,7 @@ import {
   Globe,
   MapPin,
   Play,
+  Plug,
   RefreshCw,
   Terminal,
   Wrench,
@@ -32,6 +34,7 @@ function defaultTestArgsForTool(toolId: string): string {
 }
 
 export function ToolsPage() {
+  const navigate = useNavigate();
   const workspaceTools = useWorkspaceStore((s) => s.workspaceTools);
   const toolsLoading = useWorkspaceStore((s) => s.toolsLoading);
   const toolsLoaded = useWorkspaceStore((s) => s.toolsLoaded);
@@ -139,6 +142,16 @@ export function ToolsPage() {
                   ? 'Detecting GPS...'
                   : 'Sync Browser Location'}
               </span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => navigate('/integrations')}
+              className="gap-1.5"
+            >
+              <Plug className="h-3.5 w-3.5 text-primary" />
+              <span>Integrations</span>
             </Button>
             <Button
               type="button"

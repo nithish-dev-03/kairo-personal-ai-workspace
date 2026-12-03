@@ -324,3 +324,97 @@ class WorkflowRun(WorkspaceScoped):
     duration_ms: Mapped[int] = mapped_column(Integer, default=0)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class McpIntegration(WorkspaceScoped):
+    __tablename__ = "mcp_integrations"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "user_id",
+            "provider",
+            name="uq_mcp_integration_workspace_user_provider",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    provider: Mapped[str] = mapped_column(String(40), index=True)
+    server_name: Mapped[str] = mapped_column(String(120))
+    server_endpoint: Mapped[str] = mapped_column(String(255))
+    transport: Mapped[str] = mapped_column(String(40), default="streamable_http")
+    connection_status: Mapped[str] = mapped_column(String(40), default="not_connected")
+    authentication_type: Mapped[str] = mapped_column(String(40), default="pat")
+    account_identifier: Mapped[str] = mapped_column(String(120), default="")
+    account_display_name: Mapped[str] = mapped_column(String(200), default="")
+    account_avatar_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    readonly_mode: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_connected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+
+
+class McpCredential(WorkspaceScoped):
+    __tablename__ = "mcp_credentials"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    integration_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("mcp_integrations.id", ondelete="CASCADE"),
+        unique=True,
+        index=True,
+    )
+    encrypted_access_token: Mapped[str] = mapped_column(Text)
+    encrypted_refresh_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    token_type: Mapped[str] = mapped_column(String(40), default="bearer")
+    scopes: Mapped[list[str]] = mapped_column(JSON, default=list)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    refresh_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_refreshed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+
+
+class McpDiscoveredTool(WorkspaceScoped):
+    __tablename__ = "mcp_discovered_tools"
+    __table_args__ = (
+        UniqueConstraint(
+            "integration_id",
+            "tool_name",
+            name="uq_mcp_tool_integration_name",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    integration_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("mcp_integrations.id", ondelete="CASCADE"),
+        index=True,
+    )
+    tool_name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str] = mapped_column(Text, default="")
+    input_schema: Mapped[dict] = mapped_column(JSON, default=dict)
+    category: Mapped[str] = mapped_column(String(60), default="Other")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    permission: Mapped[str] = mapped_column(String(20), default="read")
+    annotations: Mapped[dict] = mapped_column(JSON, default=dict)
+    discovered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+
+
+class McpActivityLog(WorkspaceScoped):
+    __tablename__ = "mcp_activity_logs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    integration_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("mcp_integrations.id", ondelete="CASCADE"),
+        index=True,
+    )
+    tool_name: Mapped[str] = mapped_column(String(120))
+    permission: Mapped[str] = mapped_column(String(20), default="read")
+    status: Mapped[str] = mapped_column(String(30), default="success")
+    summary: Mapped[str] = mapped_column(String(300), default="")
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
