@@ -7,7 +7,7 @@ WORKDIR /app
 
 RUN groupadd --system kairo && useradd --system --gid kairo kairo
 
-COPY backend/pyproject.toml backend/alembic.ini ./
+COPY backend/pyproject.toml backend/README.md backend/alembic.ini ./
 COPY backend/alembic ./alembic
 COPY backend/src ./src
 
