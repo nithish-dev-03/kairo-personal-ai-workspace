@@ -17,6 +17,10 @@ _LOCATION_QUERY_RE = re.compile(
     r"\b(location|where am i|my city|my country|my ip|timezone|coordinates)\b",
     re.IGNORECASE,
 )
+_DATETIME_QUERY_RE = re.compile(
+    r"\b(current time|what time|current date|today'?s date|date and time|what day is|day of week)\b",
+    re.IGNORECASE,
+)
 _WEATHER_QUERY_RE = re.compile(
     r"\b(weather|temperature|forecast|rain|sunny|humidity|wind)\b",
     re.IGNORECASE,
@@ -71,6 +75,16 @@ class FakeChatProvider:
             reply_parts.append(
                 f"[Analyzed {len(last_user_attachments)} attached image(s): {', '.join(att_names)}]"
             )
+
+        if (
+            tool_executor is not None
+            and "get_current_datetime" in enabled_ids
+            and _DATETIME_QUERY_RE.search(last_user_message)
+        ):
+            trace = tool_executor("get_current_datetime", {})
+            executed_calls.append(trace.to_dict())
+            formatted = str(trace.result.get("formatted") or trace.result)
+            reply_parts.append(f"Current date and time — {formatted}.")
 
         if (
             tool_executor is not None

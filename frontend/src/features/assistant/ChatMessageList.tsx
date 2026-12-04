@@ -20,12 +20,10 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { toast } from 'sonner';
 import { FadeContent } from '@/components/reactbits/FadeContent';
 import { TypingDots } from '@/components/reactbits/TypingDots';
-import { CodeBlock } from '@/components/shared/code-block';
+import { MarkdownContent } from '@/components/shared/markdown-content';
 import { cn } from '@/lib/utils';
 import type { ChatMessage } from '@/types';
 
@@ -385,36 +383,7 @@ export function ChatMessageList({
 
                 {/* Markdown Streamed Body */}
                 {msg.content ? (
-                  <div className="prose prose-invert prose-sm max-w-none text-foreground prose-headings:text-foreground prose-strong:text-primary prose-code:font-mono prose-code:text-primary prose-p:leading-relaxed prose-li:leading-relaxed">
-                    <ReactMarkdown
-                      remarkPlugins={[remarkGfm]}
-                      components={{
-                        code({ className, children, ...props }) {
-                          const match = /language-(\w+)/.exec(className || '');
-                          const codeText = String(children).replace(/\n$/, '');
-                          if (match) {
-                            return (
-                              <CodeBlock
-                                code={codeText}
-                                language={match[1]}
-                                className="my-3 not-prose"
-                              />
-                            );
-                          }
-                          return (
-                            <code
-                              className="rounded bg-surface-elevated px-1.5 py-0.5 font-mono text-xs text-primary"
-                              {...props}
-                            >
-                              {children}
-                            </code>
-                          );
-                        },
-                      }}
-                    >
-                      {msg.content}
-                    </ReactMarkdown>
-                  </div>
+                  <MarkdownContent content={msg.content} />
                 ) : (
                   <div className="py-2">
                     <TypingDots />

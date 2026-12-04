@@ -793,4 +793,100 @@ describe('Chat Submission & SSE Streaming', () => {
     // Persisted message bubble also displays the pasted image
     expect(screen.getByAltText('screenshot.png')).toBeInTheDocument();
   });
+
+  it('preserves single newline line breaks inside assistant markdown responses', async () => {
+    const assistantText =
+      'Request for permission:\nI’d like to request permission to take time off today (04/12/2026) from 5:00 PM due to a sudden medical check-up.\nThanks for your understanding.';
+
+    useAssistantStore.setState({
+      conversations: [
+        {
+          id: 'conv-breaks',
+          sessionId: 'conv-breaks',
+          title: 'Line Break Thread',
+          preview: '',
+          tag: 'Gemini',
+          group: 'Today',
+          updatedAt: 'Now',
+          tokenCount: 50,
+          model: 'gemini-2.5-flash',
+          messages: [
+            {
+              id: 'm-user',
+              role: 'user',
+              content: 'Format a permission note',
+              timestamp: '15:18',
+            },
+            {
+              id: 'm-assistant',
+              role: 'assistant',
+              content: assistantText,
+              timestamp: '15:18',
+              model: 'gemini-2.5-flash',
+            },
+          ],
+        },
+      ],
+      activeConversationId: 'conv-breaks',
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/conversations')) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: 'conv-breaks',
+                title: 'Line Break Thread',
+                preview: assistantText,
+                model: 'gemini-2.5-flash',
+                pinned: false,
+                updated_at: '2026-12-04T09:48:00Z',
+                messages: [
+                  {
+                    id: 'm-user',
+                    role: 'user',
+                    content: 'Format a permission note',
+                    input_tokens: 0,
+                    output_tokens: 0,
+                    citations: [],
+                    created_at: '2026-12-04T09:48:00Z',
+                  },
+                  {
+                    id: 'm-assistant',
+                    role: 'assistant',
+                    content: assistantText,
+                    input_tokens: 10,
+                    output_tokens: 30,
+                    citations: [],
+                    created_at: '2026-12-04T09:48:01Z',
+                  },
+                ],
+              },
+            ],
+            total: 1,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+
+    const { container } = render(
+      <TooltipProvider>
+        <MemoryRouter>
+          <AssistantPage />
+        </MemoryRouter>
+      </TooltipProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Request for permission:/)).toBeInTheDocument();
+      expect(container.querySelectorAll('p br').length).toBeGreaterThanOrEqual(2);
+    });
+  });
 });

@@ -12,9 +12,7 @@ import {
   Trash2,
   Wrench,
 } from 'lucide-react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import { CodeBlock } from '@/components/shared/code-block';
+import { MarkdownContent } from '@/components/shared/markdown-content';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -234,6 +232,7 @@ export function WorkflowInspectorPanel({
                     {availableTools.length === 0 && (
                       <>
                         <option value="web_search">Web Search</option>
+                        <option value="get_current_datetime">Date &amp; Time</option>
                         <option value="get_current_location">Location Getter</option>
                         <option value="get_current_weather">Weather Checker</option>
                       </>
@@ -440,36 +439,10 @@ export function WorkflowInspectorPanel({
 
                   <div className="max-h-[420px] min-h-[140px] overflow-y-auto pr-1">
                     {activeRun.output_text ? (
-                      <div className="prose prose-invert prose-sm max-w-none text-foreground prose-headings:mt-3 prose-headings:mb-1.5 prose-headings:text-foreground prose-strong:text-primary prose-code:font-mono prose-code:text-primary prose-p:my-2 prose-p:leading-relaxed prose-ul:my-2 prose-ol:my-2 prose-li:my-0.5 prose-li:leading-relaxed prose-hr:my-3 prose-hr:border-border-subtle">
-                        <ReactMarkdown
-                          remarkPlugins={[remarkGfm]}
-                          components={{
-                            code({ className, children, ...props }) {
-                              const match = /language-(\w+)/.exec(className || '');
-                              const codeText = String(children).replace(/\n$/, '');
-                              if (match) {
-                                return (
-                                  <CodeBlock
-                                    code={codeText}
-                                    language={match[1]}
-                                    className="my-3 not-prose"
-                                  />
-                                );
-                              }
-                              return (
-                                <code
-                                  className="rounded bg-surface-elevated px-1.5 py-0.5 font-mono text-xs text-primary"
-                                  {...props}
-                                >
-                                  {children}
-                                </code>
-                              );
-                            },
-                          }}
-                        >
-                          {activeRun.output_text}
-                        </ReactMarkdown>
-                      </div>
+                      <MarkdownContent
+                        content={activeRun.output_text}
+                        className="prose-headings:mt-3 prose-headings:mb-1.5 prose-p:my-2 prose-ul:my-2 prose-ol:my-2 prose-li:my-0.5 prose-hr:my-3 prose-hr:border-border-subtle"
+                      />
                     ) : (
                       <p className="text-xs text-muted-foreground">No output produced yet.</p>
                     )}

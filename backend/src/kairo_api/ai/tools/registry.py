@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
 
+from kairo_api.ai.tools.date_time import get_current_datetime
 from kairo_api.ai.tools.location import ToolExecutionContext, get_current_location
 from kairo_api.ai.tools.weather import get_current_weather
 from kairo_api.ai.tools.web_search import web_search
@@ -41,6 +42,35 @@ class ToolExecutionTrace:
 
 
 TOOL_REGISTRY: dict[str, WorkspaceToolSpec] = {
+    "get_current_datetime": WorkspaceToolSpec(
+        id="get_current_datetime",
+        name="Date & Time",
+        description=(
+            "Get the live current date, time, day of the week, UTC offset, and Unix timestamp "
+            "for the user's browser timezone or a requested IANA timezone."
+        ),
+        category="Context & Geo",
+        default_enabled=True,
+        parameters_schema={
+            "type": "object",
+            "properties": {
+                "timezone": {
+                    "type": "string",
+                    "description": (
+                        "Optional IANA timezone name (e.g. 'Asia/Kolkata', 'America/New_York', 'UTC'). "
+                        "Omit to use the user's current browser timezone."
+                    ),
+                },
+                "format": {
+                    "type": "string",
+                    "enum": ["24h", "12h"],
+                    "description": "Time display format ('24h' or '12h').",
+                },
+            },
+            "required": [],
+        },
+        handler=get_current_datetime,
+    ),
     "get_current_location": WorkspaceToolSpec(
         id="get_current_location",
         name="Location Getter",

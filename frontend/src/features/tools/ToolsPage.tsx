@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   CheckCircle2,
+  Clock,
   CloudSun,
   Compass,
   Globe,
@@ -24,6 +25,16 @@ import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import type { ToolTestExecutionResult } from '@/types';
 
 function defaultTestArgsForTool(toolId: string): string {
+  if (toolId === 'get_current_datetime') {
+    return JSON.stringify(
+      {
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+        format: '24h',
+      },
+      null,
+      2,
+    );
+  }
   if (toolId === 'web_search') {
     return JSON.stringify({ query: 'FastAPI Python', max_results: 5 }, null, 2);
   }
@@ -247,7 +258,9 @@ export function ToolsPage() {
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-start gap-2.5 min-w-0">
                       <div className="mt-0.5 rounded-md bg-primary/15 p-1.5 text-primary">
-                        {tool.id === 'get_current_location' ? (
+                        {tool.id === 'get_current_datetime' ? (
+                          <Clock className="h-4 w-4" />
+                        ) : tool.id === 'get_current_location' ? (
                           <Compass className="h-4 w-4" />
                         ) : tool.id === 'get_current_weather' ? (
                           <CloudSun className="h-4 w-4" />

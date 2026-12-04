@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   Bookmark,
   Bot,
+  Clock,
   CloudSun,
   Compass,
   ExternalLink,
@@ -352,7 +353,9 @@ export function ContextInspectorPanel({
                         <div className="min-w-0 flex-1 space-y-0.5">
                           <div className="flex items-center justify-between gap-2">
                             <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">
-                              {tool.id === 'get_current_location' ? (
+                              {tool.id === 'get_current_datetime' ? (
+                                <Clock className="h-3 w-3 shrink-0 text-primary" />
+                              ) : tool.id === 'get_current_location' ? (
                                 <Compass className="h-3 w-3 shrink-0 text-primary" />
                               ) : tool.id === 'get_current_weather' ? (
                                 <CloudSun className="h-3 w-3 shrink-0 text-primary" />

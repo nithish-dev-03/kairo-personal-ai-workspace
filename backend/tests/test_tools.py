@@ -211,6 +211,93 @@ def test_weather_tool_listing_test_endpoint_and_chat_toggle(client: TestClient) 
     assert res_disabled.json()["tool_calls"] == []
 
 
+def test_datetime_tool_listing_formats_validation_and_chat_execution(client: TestClient) -> None:
+    alice = register_and_login(client, email="alice-datetime@example.com")
+
+    tools_res = client.get("/api/v1/tools", headers=auth_headers(alice["access_token"]))
+    assert tools_res.status_code == 200
+    dt_tool = next(item for item in tools_res.json() if item["id"] == "get_current_datetime")
+    assert dt_tool["name"] == "Date & Time"
+    assert dt_tool["enabled"] is True
+
+    # Explicit timezone & 12h format
+    explicit_res = client.post(
+        "/api/v1/tools/get_current_datetime/test",
+        headers=auth_headers(alice["access_token"]),
+        json={
+            "args": {"timezone": "Asia/Kolkata", "format": "12h"},
+            "client_timezone": "UTC",
+        },
+    )
+    assert explicit_res.status_code == 200
+    explicit_body = explicit_res.json()
+    assert explicit_body["tool_id"] == "get_current_datetime"
+    assert explicit_body["result"]["timezone"] == "Asia/Kolkata"
+    assert explicit_body["result"]["utc_offset"] == "+05:30"
+    assert explicit_body["result"]["format"] == "12h"
+    assert isinstance(explicit_body["result"]["unix_timestamp"], int)
+    assert ("AM" in explicit_body["result"]["time"]) or ("PM" in explicit_body["result"]["time"])
+
+    # Falls back to client_timezone when timezone arg omitted
+    ctx_res = client.post(
+        "/api/v1/tools/get_current_datetime/test",
+        headers=auth_headers(alice["access_token"]),
+        json={
+            "args": {},
+            "client_timezone": "America/New_York",
+        },
+    )
+    assert ctx_res.status_code == 200
+    assert ctx_res.json()["result"]["timezone"] == "America/New_York"
+
+    # Invalid timezone returns a clear error with utc_iso fallback
+    bad_res = client.post(
+        "/api/v1/tools/get_current_datetime/test",
+        headers=auth_headers(alice["access_token"]),
+        json={"args": {"timezone": "Invalid/NotARealZone"}},
+    )
+    assert bad_res.status_code == 200
+    assert "Unknown timezone" in bad_res.json()["result"]["error"]
+    assert "utc_iso" in bad_res.json()["result"]
+
+    # Chat integration executes get_current_datetime when enabled and respects unchecked toggle
+    conv_res = client.post(
+        "/api/v1/conversations",
+        headers=auth_headers(alice["access_token"]),
+        json={"title": "Date & Time chat", "model": "test-model"},
+    )
+    assert conv_res.status_code == 201
+    conv_id = conv_res.json()["id"]
+
+    chat_res = client.post(
+        "/api/v1/chat",
+        headers=auth_headers(alice["access_token"]),
+        json={
+            "conversation_id": conv_id,
+            "message": "What is the current date and time right now?",
+            "model": "test-model",
+            "client_timezone": "Asia/Tokyo",
+        },
+    )
+    assert chat_res.status_code == 200
+    chat_body = chat_res.json()
+    assert any(tc["tool_name"] == "get_current_datetime" for tc in chat_body["tool_calls"])
+    assert "Asia/Tokyo" in chat_body["content"]
+
+    chat_off = client.post(
+        "/api/v1/chat",
+        headers=auth_headers(alice["access_token"]),
+        json={
+            "conversation_id": conv_id,
+            "message": "What is the current date and time right now?",
+            "model": "test-model",
+            "enabled_tools": [],
+        },
+    )
+    assert chat_off.status_code == 200
+    assert chat_off.json()["tool_calls"] == []
+
+
 def test_web_search_tool_listing_test_endpoint_and_chat_toggle(client: TestClient) -> None:
     alice = register_and_login(client, email="alice-websearch@example.com")
 
