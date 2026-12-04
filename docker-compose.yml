@@ -34,6 +34,9 @@ services:
       JWT_REFRESH_TOKEN_EXPIRE_DAYS: ${JWT_REFRESH_TOKEN_EXPIRE_DAYS:-14}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       GEMINI_REQUEST_TIMEOUT_SECONDS: ${GEMINI_REQUEST_TIMEOUT_SECONDS:-20}
+    # Local development runs one API container, so migrations remain part of
+    # the compose startup. Production migrates from GitHub Actions first.
+    command: ["sh", "-c", "alembic upgrade head && uvicorn kairo_api.main:app --host 0.0.0.0 --port 8000"]
     ports:
       - "8000:8000"
     healthcheck:
