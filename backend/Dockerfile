@@ -7,6 +7,10 @@ WORKDIR /app
 
 RUN groupadd --system kairo && useradd --system --gid kairo kairo
 
+RUN apt-get update && \
+    apt-get install --no-install-recommends -y libpq5 && \
+    rm -rf /var/lib/apt/lists/*
+
 COPY backend/pyproject.toml backend/README.md backend/alembic.ini ./
 COPY backend/alembic ./alembic
 COPY backend/src ./src
