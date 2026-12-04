@@ -86,6 +86,12 @@ jobs:
         run: uv run pytest -q
 
       - name: Validate Alembic configuration and migration graph
+        env:
+          # Migration modules import the settings object while inspecting the
+          # graph. These are CI-only placeholders; no database connection is made.
+          DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/ci
+          KAIRO_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          JWT_SECRET_KEY: ci-only-placeholder-secret-key-32-chars
         run: |
           uv run alembic heads
           uv run alembic history
