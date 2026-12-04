@@ -7,9 +7,9 @@ WORKDIR /app
 
 RUN groupadd --system kairo && useradd --system --gid kairo kairo
 
-COPY pyproject.toml alembic.ini ./
-COPY alembic ./alembic
-COPY src ./src
+COPY backend/pyproject.toml backend/alembic.ini ./
+COPY backend/alembic ./alembic
+COPY backend/src ./src
 
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir .

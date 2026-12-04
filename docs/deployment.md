@@ -15,7 +15,7 @@ Production deployment is intentionally disabled until `ENABLE_PRODUCTION_DEPLOYM
 
 - A GitHub repository with Actions enabled.
 - A Cloudflare Pages project for the frontend.
-- A Render Web Service built from `backend/Dockerfile`.
+- A Render Web Service built from `backend/Dockerfile` with the repository root as its Docker build context.
 - A Neon PostgreSQL database with the `vector` extension available.
 - A Google Gemini API key if the application uses server-managed Gemini access.
 - Optional Cloudflare R2 and Upstash Redis resources only if those integrations are enabled later. The current repository does not define R2 or Redis settings.
@@ -54,8 +54,8 @@ Do not put application secrets in workflow files. `JWT_SECRET_KEY`, `KAIRO_ENCRY
 
 Use the repository's `backend/Dockerfile`. Configure the existing service with:
 
-- Root directory: `backend` (or keep the service's existing root if it already builds this Dockerfile).
-- Dockerfile path: `backend/Dockerfile` when the service root is the repository root.
+- Root directory: repository root (leave this blank in Render).
+- Dockerfile path: `backend/Dockerfile`.
 - Health check path: `/api/v1/health/live`.
 - Render Free does not provide pre-deploy commands, so leave that field unset.
 - Use the Dockerfile's normal start command; it does not run migrations.

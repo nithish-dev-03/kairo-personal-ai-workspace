@@ -92,4 +92,4 @@ jobs:
 
       - name: Build backend Docker image
         working-directory: ${{ github.workspace }}
-        run: docker build -t kairo-api:ci ./backend
+        run: docker build -f backend/Dockerfile -t kairo-api:ci .
