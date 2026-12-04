@@ -11,6 +11,7 @@ on:
       - "frontend/**"
       - "backend/**"
       - ".github/workflows/deploy-production.yml"
+      - ".github/workflows/ci.yml"
   workflow_dispatch:
 
 permissions:
