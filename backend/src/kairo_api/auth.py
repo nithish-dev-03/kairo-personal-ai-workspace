@@ -2,7 +2,8 @@
 
 from typing import Annotated
 
-from fastapi import Depends, Header
+from fastapi import Depends
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from kairo_api.db import get_db
@@ -12,20 +13,27 @@ from kairo_api.security import decode_access_token
 
 DbSession = Annotated[Session, Depends(get_db)]
 
+# Declares an HTTP Bearer security scheme in OpenAPI so Swagger UI exposes
+# the Authorize button. JWT verification remains in decode_access_token().
+bearer_scheme = HTTPBearer(auto_error=False)
+
 
 def get_current_user(
     db: DbSession,
-    authorization: Annotated[str | None, Header()] = None,
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None,
+        Depends(bearer_scheme),
+    ],
 ) -> User:
     """Resolve and validate the authenticated user strictly from the Bearer JWT."""
-    if not authorization or not authorization.lower().startswith("bearer "):
+    if credentials is None or credentials.scheme.lower() != "bearer":
         raise AppError(
             code="AUTHENTICATION_REQUIRED",
             message="Authentication credentials were not provided",
             status_code=401,
         )
 
-    token = authorization.split(" ", 1)[1].strip()
+    token = credentials.credentials.strip()
     if not token:
         raise AppError(
             code="AUTHENTICATION_REQUIRED",
