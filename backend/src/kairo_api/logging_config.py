@@ -29,9 +29,21 @@ class StructuredJsonFormatter(logging.Formatter):
             "request_id": request_id_ctx.get(),
             "message": redact_sensitive(record.getMessage()),
         }
-        for field in ("method", "path", "status_code", "duration_ms", "user_id", "code"):
+        for field in (
+            "method",
+            "path",
+            "status_code",
+            "duration_ms",
+            "user_id",
+            "code",
+            "google_status_code",
+            "google_status",
+            "google_message",
+        ):
             val = getattr(record, field, None)
             if val is not None:
+                if field == "google_message":
+                    val = redact_sensitive(str(val))[:500]
                 payload[field] = val
         if record.exc_info and record.levelno >= logging.ERROR:
             payload["exception"] = redact_sensitive(self.formatException(record.exc_info))
