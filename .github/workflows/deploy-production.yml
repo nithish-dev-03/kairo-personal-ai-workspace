@@ -59,8 +59,21 @@ jobs:
       - name: Apply Alembic migrations
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          KAIRO_ENCRYPTION_KEY: ${{ secrets.KAIRO_ENCRYPTION_KEY }}
+          JWT_SECRET_KEY: ${{ secrets.JWT_SECRET_KEY }}
         run: |
-          test -n "$DATABASE_URL" || { echo "DATABASE_URL is not configured in the production-migrations environment" >&2; exit 1; }
+          test -n "$DATABASE_URL" || {
+            echo "DATABASE_URL is not configured in the production-migrations environment" >&2
+            exit 1
+          }
+          test -n "$KAIRO_ENCRYPTION_KEY" || {
+            echo "KAIRO_ENCRYPTION_KEY is not configured in the production-migrations environment" >&2
+            exit 1
+          }
+          test -n "$JWT_SECRET_KEY" || {
+            echo "JWT_SECRET_KEY is not configured in the production-migrations environment" >&2
+            exit 1
+          }
           uv run alembic upgrade head
 
   deploy-backend:
