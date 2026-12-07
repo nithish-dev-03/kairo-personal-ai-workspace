@@ -19,7 +19,7 @@ export function MobileNavigation() {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="left-0 top-0 h-screen max-w-[280px] translate-x-0 translate-y-0 rounded-none border-y-0 border-l-0 border-r border-border bg-sidebar glass-elevated p-0 [&>button]:hidden">
+      <DialogContent className="left-0 top-0 h-dvh max-h-dvh w-[86vw] max-w-[300px] translate-x-0 translate-y-0 rounded-none border-y-0 border-l-0 border-r border-border bg-sidebar glass-elevated p-0 pb-[env(safe-area-inset-bottom)] [&>button]:hidden">
         <DialogTitle className="sr-only">Kairo Navigation</DialogTitle>
         <div className="flex h-full flex-col justify-between">
           <div className="flex flex-col overflow-y-auto">

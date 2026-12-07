@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Loader2, Mic, MicOff, MessageSquare, Sparkles, Volume2 } from 'lucide-react';
+import { Mic, MicOff, MessageSquare, Sparkles, Volume2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '@/components/common/page-header';
 import { StatusBadge } from '@/components/common/status-badge';
 import { PageContainer } from '@/components/layout/page-container';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { LoadingSpinner } from '@/components/ui/loading';
 import { cn } from '@/lib/utils';
 import { transcribeVoiceAudio } from '@/services/voiceApi';
 import { useAssistantStore } from '@/store/useAssistantStore';
@@ -497,7 +498,7 @@ export function VoicePage() {
             aria-label={listening ? 'Stop dictation' : 'Start dictation'}
           >
             {transcribing ? (
-              <Loader2 className="h-7 w-7 animate-spin" />
+              <LoadingSpinner size="lg" />
             ) : listening ? (
               <MicOff className="h-7 w-7" />
             ) : (
@@ -540,12 +541,12 @@ export function VoicePage() {
             <p className="font-mono text-xs text-secondary-foreground">
               Voice target model: {voiceModel || 'Configure Gemini in Settings'}
             </p>
-            <div className="pt-2 flex justify-center">
+            <div className="pt-2 flex justify-center w-full max-w-full">
               <select
                 aria-label="Voice model"
                 value={voiceModel}
                 onChange={(e) => setSectionModel('voice', e.target.value)}
-                className="h-8 rounded-lg border border-border bg-surface px-3 font-mono text-xs text-foreground focus:border-primary focus:outline-none"
+                className="h-9 max-w-full rounded-lg border border-border bg-surface px-3 font-mono text-xs text-foreground focus:border-primary focus:outline-none"
               >
                 {availableModels.length === 0 && (
                   <option value={voiceModel}>
@@ -618,7 +619,7 @@ export function VoicePage() {
           >
             Clear
           </Button>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button variant="secondary" onClick={() => navigate('/assistant')}>
               <MessageSquare className="h-4 w-4" />
               <span>Open Assistant</span>

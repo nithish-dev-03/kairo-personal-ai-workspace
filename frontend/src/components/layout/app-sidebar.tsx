@@ -82,12 +82,12 @@ export function AppSidebar() {
   return (
     <aside
       className={cn(
-        'fixed left-0 top-0 z-40 hidden h-screen flex-col justify-between border-r border-border bg-sidebar glass-surface select-none transition-[width] duration-200 md:flex',
+        'fixed left-0 top-0 z-40 hidden h-dvh flex-col justify-between border-r border-border bg-sidebar glass-surface select-none transition-[width] duration-200 md:flex',
         collapsed ? 'w-16' : 'w-60'
       )}
       aria-label="Workspace navigation"
     >
-      <div className="flex flex-col min-h-0">
+      <div className="flex flex-col flex-1 min-h-0">
         {/* Brand Header */}
         <div
           className={cn(
@@ -141,7 +141,7 @@ export function AppSidebar() {
         )}
 
         {/* Primary Links */}
-        <nav className={cn('flex flex-col gap-1 px-2', collapsed && 'pt-3')}>
+        <nav className={cn('flex flex-1 min-h-0 flex-col gap-1 overflow-y-auto px-2 pb-2', collapsed && 'pt-3')}>
           {PRIMARY_NAV_ITEMS.map((item) => (
             <SidebarLink key={item.to} item={item} collapsed={collapsed} />
           ))}

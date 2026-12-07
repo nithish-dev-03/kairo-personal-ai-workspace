@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   Check,
   KeyRound,
-  Loader2,
   Plug,
   RefreshCw,
   Search,
@@ -19,6 +18,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { InlineLoader, SkeletonCard } from '@/components/ui/loading';
 import { cn } from '@/lib/utils';
 import { completeGitHubOAuthCallback } from '@/services/integrationsApi';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
@@ -66,6 +66,7 @@ export function IntegrationsPage() {
 
   const integrationsOverview = useWorkspaceStore((s) => s.integrationsOverview);
   const integrationsLoading = useWorkspaceStore((s) => s.integrationsLoading);
+  const integrationsError = useWorkspaceStore((s) => s.integrationsError);
   const loadIntegrations = useWorkspaceStore((s) => s.loadIntegrations);
   const loadGitHubDetail = useWorkspaceStore((s) => s.loadGitHubDetail);
   const disconnectGitHubAccount = useWorkspaceStore((s) => s.disconnectGitHubAccount);
@@ -151,8 +152,8 @@ export function IntegrationsPage() {
         title="Integrations"
         description="Connect your favorite services to Kairo and give your AI assistant access to the tools you trust."
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-56">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <div className="relative w-full min-w-0 sm:w-56">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 aria-label="Search integrations"
@@ -173,9 +174,12 @@ export function IntegrationsPage() {
       />
 
       {oauthCompleting && (
-        <Card className="border-primary/40 bg-primary/10 p-3 flex items-center gap-2 text-xs text-primary">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          <span>Completing GitHub OAuth verification and discovering MCP tools...</span>
+        <Card className="border-primary/40 bg-primary/10 p-3">
+          <InlineLoader
+            size="sm"
+            label="Completing GitHub OAuth verification and discovering MCP tools..."
+            className="text-primary"
+          />
         </Card>
       )}
 
@@ -208,9 +212,20 @@ export function IntegrationsPage() {
       {integrationsLoading && !integrationsOverview ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
           {[1, 2, 3].map((n) => (
-            <Card key={n} className="h-32 animate-pulse bg-sidebar p-4" />
+            <SkeletonCard key={n} lines={3} />
           ))}
         </div>
+      ) : integrationsError && !integrationsOverview ? (
+        <Card className="flex flex-wrap items-center justify-between gap-3 border-destructive/40 bg-destructive/5 p-5 text-xs">
+          <div className="space-y-0.5">
+            <p className="font-medium text-destructive">Failed to load integrations</p>
+            <p className="text-secondary-foreground">{integrationsError}</p>
+          </div>
+          <Button size="sm" variant="outline" onClick={() => void loadIntegrations()}>
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Retry</span>
+          </Button>
+        </Card>
       ) : (
         <div className="space-y-6">
           {/* Built-in integrations */}

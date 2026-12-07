@@ -60,13 +60,22 @@ export function MarkdownContent({ content, className }: MarkdownContentProps) {
   return (
     <div
       className={cn(
-        'prose prose-invert prose-sm max-w-none text-foreground prose-headings:text-foreground prose-strong:text-primary prose-code:font-mono prose-code:text-primary prose-p:leading-relaxed prose-li:leading-relaxed',
+        'prose prose-invert prose-sm max-w-none [overflow-wrap:anywhere] text-foreground prose-headings:text-foreground prose-strong:text-primary prose-code:font-mono prose-code:text-primary prose-p:leading-relaxed prose-li:leading-relaxed',
         className,
       )}
     >
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkSoftLineBreaks]}
         components={{
+          table({ children, ...props }) {
+            return (
+              <div className="my-3 w-full overflow-x-auto rounded-lg border border-border-subtle">
+                <table className="w-full min-w-[360px]" {...props}>
+                  {children}
+                </table>
+              </div>
+            );
+          },
           code({ className: codeClassName, children, ...props }) {
             const match = /language-(\w+)/.exec(codeClassName || '');
             const codeText = String(children).replace(/\n$/, '');

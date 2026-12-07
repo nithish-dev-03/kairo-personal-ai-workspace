@@ -71,14 +71,14 @@ export function AppHeader() {
   }[provider.status];
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-border bg-sidebar/65 px-4 glass-surface lg:px-6">
+    <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 sm:gap-3 border-b border-border bg-sidebar/65 px-3 sm:px-4 glass-surface lg:px-6">
       {/* Left: Mobile drawer button + Quick Pill Nav + Breadcrumb */}
-      <div className="flex items-center gap-3 min-w-0">
+      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
         <button
           type="button"
           onClick={() => setMobileNavOpen(true)}
           aria-label="Open navigation menu"
-          className="flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-surface text-foreground md:hidden"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-foreground md:hidden"
         >
           <Menu className="h-5 w-5" />
         </button>

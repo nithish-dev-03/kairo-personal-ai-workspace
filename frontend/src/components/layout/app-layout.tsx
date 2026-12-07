@@ -14,7 +14,7 @@ export function AppLayout() {
   const collapsed = useWorkspaceStore((s) => s.sidebarCollapsed);
 
   return (
-    <div className="relative min-h-screen bg-transparent text-foreground">
+    <div className="relative min-h-dvh bg-transparent text-foreground">
       {/* Subtle multi-tone ambient orbs so smoked glass cards refract balanced depth */}
       <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true">
         <div className="absolute -left-24 -top-24 h-[440px] w-[440px] rounded-full bg-[#38bdf8]/[0.09] blur-[140px]" />
@@ -28,7 +28,7 @@ export function AppLayout() {
 
       <div
         className={cn(
-          'flex min-h-screen flex-col transition-[padding] duration-200',
+          'flex min-h-dvh min-w-0 flex-col transition-[padding] duration-200',
           collapsed ? 'md:pl-16' : 'md:pl-60'
         )}
       >

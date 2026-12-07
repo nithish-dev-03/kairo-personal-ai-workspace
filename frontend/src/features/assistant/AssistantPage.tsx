@@ -11,7 +11,6 @@ import {
   ArrowUp,
   Download,
   Globe,
-  Loader2,
   Menu,
   Mic,
   MicOff,
@@ -22,6 +21,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { InlineLoader, LoadingSpinner } from '@/components/ui/loading';
 import { useAudioRecorder } from '@/hooks/useAudioRecorder';
 import { cn, formatCompactNumber } from '@/lib/utils';
 import { synthesizeVoiceSpeech } from '@/services/voiceApi';
@@ -133,6 +133,7 @@ export function AssistantPage() {
 
   const [showInspector, setShowInspector] = useState(true);
   const [mobileThreadsOpen, setMobileThreadsOpen] = useState(false);
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [attachments, setAttachments] = useState<ChatImageAttachment[]>([]);
   const [forceWebSearch, setForceWebSearch] = useState(false);
 
@@ -334,14 +335,14 @@ export function AssistantPage() {
   }
 
   return (
-    <div className="flex h-[calc(100vh-3.5rem)] flex-col p-3 md:p-5 gap-3">
+    <div className="flex h-[calc(100dvh-4rem)] min-h-[420px] flex-col p-2.5 sm:p-3 md:p-5 gap-2.5 sm:gap-3">
       {/* Top Status Metabar */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={() => setMobileThreadsOpen(true)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-xs text-foreground lg:hidden"
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-xs text-foreground lg:hidden"
           >
             <Menu className="h-3.5 w-3.5 text-primary" />
             <span>Threads</span>
@@ -357,15 +358,15 @@ export function AssistantPage() {
           </span>
 
           {activeConv && (
-            <span className="hidden sm:inline font-mono text-[11px] text-muted-foreground">
+            <span className="hidden md:inline font-mono text-[11px] text-muted-foreground truncate max-w-[200px]">
               Session:{' '}
               <span className="text-foreground">{activeConv.sessionId}</span>
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-3">
-          <span className="font-mono text-[11px] text-muted-foreground">
+        <div className="flex items-center gap-2 sm:gap-3">
+          <span className="font-mono text-[11px] text-muted-foreground whitespace-nowrap">
             Context:{' '}
             <span className="text-primary">
               {formatCompactNumber(activeConv?.tokenCount ?? 0)}
@@ -378,6 +379,14 @@ export function AssistantPage() {
               style={{ width: `${Math.max(4, contextUsedPct)}%` }}
             />
           </div>
+          <button
+            type="button"
+            onClick={() => setMobileInspectorOpen(true)}
+            className="inline-flex xl:hidden min-h-[36px] items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs text-secondary-foreground hover:text-foreground"
+          >
+            <PanelRightOpen className="h-3.5 w-3.5 text-primary" />
+            <span>Context</span>
+          </button>
           {!showInspector && (
             <button
               type="button"
@@ -392,15 +401,23 @@ export function AssistantPage() {
       </div>
 
       {error && (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-          {error}
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => void initialize()}
+            className="font-mono text-[11px] underline hover:no-underline"
+          >
+            Retry
+          </button>
         </div>
       )}
 
       {isLoading && (
-        <div className="text-xs text-muted-foreground">
-          Loading conversations from the backend…
-        </div>
+        <InlineLoader label="Loading conversations..." className="px-1" />
       )}
 
       {/* Three-Pane Assistant Workspace */}
@@ -433,7 +450,7 @@ export function AssistantPage() {
                     setSectionModel('assistant', nextModel);
                   }
                 }}
-                className="hidden sm:block h-7 rounded-full border border-border bg-surface-elevated px-3 font-mono text-[11px] text-foreground focus:border-primary focus:outline-none"
+                className="h-7 max-w-[130px] sm:max-w-[220px] truncate rounded-full border border-border bg-surface-elevated px-2.5 sm:px-3 font-mono text-[11px] text-foreground focus:border-primary focus:outline-none"
               >
                 {availableModels.length === 0 && (
                   <option value={activeConv?.model || assistantModel}>
@@ -504,7 +521,7 @@ export function AssistantPage() {
           />
 
           {/* Bottom Composer */}
-          <footer className="shrink-0 border-t border-border-subtle bg-surface glass-control p-3">
+          <footer className="shrink-0 border-t border-border-subtle bg-surface glass-control p-2.5 sm:p-3 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
             {attachments.length > 0 && (
               <div className="mb-2 flex flex-wrap gap-2">
                 {attachments.map((att, idx) => (
@@ -546,8 +563,8 @@ export function AssistantPage() {
                 className="w-full resize-none bg-transparent px-1 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
               />
 
-              <div className="mt-1.5 flex items-center justify-between border-t border-border-subtle pt-2">
-                <div className="flex items-center gap-1">
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-2">
+                <div className="flex flex-wrap items-center gap-1">
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -589,7 +606,7 @@ export function AssistantPage() {
                     )}
                   >
                     {isTranscribingAudio ? (
-                      <Loader2 className="h-4 w-4 animate-spin text-info" />
+                      <LoadingSpinner size="sm" label="Transcribing audio" />
                     ) : isRecordingAudio ? (
                       <MicOff className="h-4 w-4" />
                     ) : (
@@ -666,11 +683,22 @@ export function AssistantPage() {
 
       {/* Mobile Threads Drawer */}
       <Dialog open={mobileThreadsOpen} onOpenChange={setMobileThreadsOpen}>
-        <DialogContent className="left-0 top-0 h-screen max-w-[300px] translate-x-0 translate-y-0 rounded-none border-y-0 border-l-0 p-2 bg-sidebar">
+        <DialogContent className="left-0 top-0 h-dvh max-h-dvh w-[86vw] max-w-[300px] translate-x-0 translate-y-0 rounded-none border-y-0 border-l-0 p-2 pb-[env(safe-area-inset-bottom)] bg-sidebar">
           <DialogTitle className="sr-only">Conversations</DialogTitle>
           <ConversationSidebar
             onSelectCallback={() => setMobileThreadsOpen(false)}
             className="border-0 p-1"
+          />
+        </DialogContent>
+      </Dialog>
+
+      {/* Mobile / Tablet Context Inspector Drawer */}
+      <Dialog open={mobileInspectorOpen} onOpenChange={setMobileInspectorOpen}>
+        <DialogContent className="left-auto right-0 top-0 h-dvh max-h-dvh w-[88vw] max-w-[320px] translate-x-0 translate-y-0 rounded-none border-y-0 border-r-0 p-2 pb-[env(safe-area-inset-bottom)] bg-sidebar [&>button]:hidden">
+          <DialogTitle className="sr-only">Context &amp; Tools Inspector</DialogTitle>
+          <ContextInspectorPanel
+            onClose={() => setMobileInspectorOpen(false)}
+            className="flex h-full w-full border-0"
           />
         </DialogContent>
       </Dialog>

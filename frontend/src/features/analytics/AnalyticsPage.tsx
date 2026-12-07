@@ -22,6 +22,7 @@ import { PageContainer } from '@/components/layout/page-container';
 import { CountUp } from '@/components/reactbits/CountUp';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
+import { PageLoader } from '@/components/ui/loading';
 import { useAssistantStore } from '@/store/useAssistantStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import type { MemoryCategory } from '@/types';
@@ -39,6 +40,8 @@ export function AnalyticsPage() {
   const tasks = useWorkspaceStore((s) => s.tasks);
   const collections = useWorkspaceStore((s) => s.collections);
   const documents = useWorkspaceStore((s) => s.documents);
+  const workspaceLoading = useWorkspaceStore((s) => s.workspaceLoading);
+  const workspaceBootstrapped = useWorkspaceStore((s) => s.workspaceBootstrapped);
   const conversations = useAssistantStore((s) => s.conversations);
 
   const totalMessages = useMemo(
@@ -91,6 +94,10 @@ export function AnalyticsPage() {
       })),
     [collections],
   );
+
+  if (workspaceLoading && !workspaceBootstrapped) {
+    return <PageLoader variant="analytics" />;
+  }
 
   return (
     <PageContainer>
@@ -167,7 +174,7 @@ export function AnalyticsPage() {
 
       {/* Charts Row */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <Card className="lg:col-span-6 bg-sidebar p-5 space-y-4">
+        <Card className="min-w-0 lg:col-span-6 bg-sidebar p-5 space-y-4">
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-[15px] font-medium text-foreground">
@@ -229,7 +236,7 @@ export function AnalyticsPage() {
           )}
         </Card>
 
-        <Card className="lg:col-span-6 bg-sidebar p-5 space-y-4">
+        <Card className="min-w-0 lg:col-span-6 bg-sidebar p-5 space-y-4">
           <div>
             <h2 className="text-[15px] font-medium text-foreground">
               Memory Distribution
@@ -283,7 +290,7 @@ export function AnalyticsPage() {
 
       {/* Model Breakdown & Activity Summary */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <Card className="lg:col-span-7 bg-sidebar p-5 space-y-4">
+        <Card className="min-w-0 lg:col-span-7 bg-sidebar p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-[15px] font-medium text-foreground">
               Model Usage Breakdown
@@ -299,7 +306,7 @@ export function AnalyticsPage() {
             </p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <table className="w-full min-w-[360px] text-left text-xs">
                 <thead>
                   <tr className="border-b border-border-subtle font-mono text-[11px] text-muted-foreground">
                     <th className="pb-2.5 font-medium">Model</th>

@@ -11,7 +11,12 @@ interface PageContainerProps {
  */
 export function PageContainer({ children, className }: PageContainerProps) {
   return (
-    <div className={cn('mx-auto w-full max-w-[1440px] space-y-6 p-4 md:p-6', className)}>
+    <div
+      className={cn(
+        'mx-auto w-full min-w-0 max-w-[1440px] space-y-5 sm:space-y-6 px-3.5 py-4 sm:px-5 sm:py-5 md:p-6',
+        className,
+      )}
+    >
       {children}
     </div>
   );

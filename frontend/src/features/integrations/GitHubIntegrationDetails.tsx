@@ -27,6 +27,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { SkeletonCard } from '@/components/ui/loading';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
@@ -247,7 +248,10 @@ export function GitHubIntegrationDetails() {
       />
 
       {loading ? (
-        <Card className="h-48 animate-pulse bg-sidebar p-6" />
+        <div className="grid gap-4 md:grid-cols-2">
+          <SkeletonCard lines={4} />
+          <SkeletonCard lines={4} />
+        </div>
       ) : !hasRecord ? (
         <EmptyState
           icon={<GitHubIcon className="h-5 w-5" />}
@@ -390,7 +394,7 @@ export function GitHubIntegrationDetails() {
 
               <Card className="bg-sidebar p-5 space-y-3">
                 <h2 className="text-sm font-medium text-foreground">Security & Tool Posture</h2>
-                <div className="grid grid-cols-2 gap-3 text-xs">
+                <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
                   <div className="rounded-lg border border-border-subtle bg-surface p-3">
                     <p className="text-muted-foreground">Available Tools</p>
                     <p className="mt-1 text-xl font-semibold text-foreground">
@@ -439,7 +443,7 @@ export function GitHubIntegrationDetails() {
           {tab === 'tools' && (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="relative min-w-[240px] flex-1">
+                <div className="relative min-w-0 w-full sm:flex-1">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     value={searchQuery}

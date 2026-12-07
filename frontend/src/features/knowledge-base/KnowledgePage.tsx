@@ -22,6 +22,7 @@ import { StatusBadge } from '@/components/common/status-badge';
 import { PageContainer } from '@/components/layout/page-container';
 import { FilterDropdown } from '@/components/shared/filter-dropdown';
 import { SearchInput } from '@/components/shared/search-input';
+import { InlineLoader, LoadingOverlay, SkeletonCard } from '@/components/ui/loading';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -549,19 +550,23 @@ export function KnowledgePage() {
         <p className="mt-1 text-xs text-secondary-foreground">
           Files are extracted into the Pending stage first so you can configure chunk size and strategy before indexing.
         </p>
-        <Button
-          variant="secondary"
-          size="sm"
-          className="mt-3"
-          onClick={() => fileInputRef.current?.click()}
-        >
-          Browse Local Files
-        </Button>
+        {uploading ? (
+          <InlineLoader label="Uploading & extracting document..." className="mt-3" />
+        ) : (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="mt-3"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            Browse Local Files
+          </Button>
+        )}
       </div>
 
       {/* Document List + Chunk Inspector */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12 items-start">
-        <div className="xl:col-span-7 space-y-3">
+        <div className="xl:col-span-7 space-y-3 min-w-0">
           <div className="flex flex-col gap-2 sm:flex-row">
             <SearchInput
               value={search}
@@ -581,7 +586,13 @@ export function KnowledgePage() {
             />
           </div>
 
-          {filteredDocs.length === 0 ? (
+          {knowledgeLoading && documents.length === 0 ? (
+            <div className="space-y-2" aria-busy="true" aria-label="Loading workspace documents">
+              <SkeletonCard lines={2} />
+              <SkeletonCard lines={2} />
+              <SkeletonCard lines={2} />
+            </div>
+          ) : filteredDocs.length === 0 ? (
             <EmptyState
               icon={<FileText className="h-5 w-5" />}
               title="No documents found"
@@ -676,9 +687,13 @@ export function KnowledgePage() {
         </div>
 
         {/* Document & Chunk Preview Panel */}
-        <div className="xl:col-span-5">
+        <div className="xl:col-span-5 min-w-0">
           {selectedDoc ? (
-            <Card className="bg-sidebar p-4 space-y-4">
+            <Card className="relative bg-sidebar p-4 space-y-4">
+              <LoadingOverlay
+                visible={ingesting}
+                label="Chunking & indexing vectors..."
+              />
               <div className="flex items-start justify-between gap-2 border-b border-border-subtle pb-3">
                 <div className="min-w-0">
                   <span className="font-mono text-[10px] uppercase tracking-wider text-primary">
@@ -693,7 +708,7 @@ export function KnowledgePage() {
                 </Badge>
               </div>
 
-              <div className="grid grid-cols-3 gap-2 font-mono text-[11px]">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 font-mono text-[11px]">
                 <div className="rounded-lg bg-surface p-2.5">
                   <span className="text-muted-foreground block">Type</span>
                   <span className="text-foreground uppercase">{selectedDoc.fileType}</span>

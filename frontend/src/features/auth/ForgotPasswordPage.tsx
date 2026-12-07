@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { ArrowLeft, ArrowRight, CheckCircle2, Loader2, MailCheck, ShieldAlert } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, MailCheck, ShieldAlert } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -133,18 +133,15 @@ export function ForgotPasswordPage() {
               )}
             </div>
 
-            <Button type="submit" size="lg" className="w-full" disabled={isSubmitting}>
-              {isSubmitting ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Issuing Recovery Link...</span>
-                </>
-              ) : (
-                <>
-                  <span>Send Recovery Link</span>
-                  <ArrowRight className="h-4 w-4" />
-                </>
-              )}
+            <Button
+              type="submit"
+              size="lg"
+              className="w-full"
+              loading={isSubmitting}
+              loadingText="Issuing Recovery Link..."
+            >
+              <span>Send Recovery Link</span>
+              <ArrowRight className="h-4 w-4" />
             </Button>
           </form>
         )}

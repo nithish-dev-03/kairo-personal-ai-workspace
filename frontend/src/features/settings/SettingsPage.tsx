@@ -396,7 +396,7 @@ export function SettingsPage() {
         </nav>
 
         {/* Right Settings Panel */}
-        <div className="lg:col-span-9 space-y-6">
+        <div className="min-w-0 lg:col-span-9 space-y-6">
           {/* 1. PROFILE */}
           {activeSection === 'profile' && (
             <Card className="bg-sidebar p-6 space-y-5">

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { ArrowRight, Eye, EyeOff, Loader2, Lock, Mail, Shield } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, Lock, Mail, Shield } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -145,7 +145,7 @@ export function LoginPage() {
             )}
           </div>
 
-          <div className="flex items-center justify-between pt-0.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
             <label className="flex items-center gap-2 cursor-pointer select-none">
               <Checkbox
                 checked={Boolean(rememberValue)}
@@ -161,18 +161,15 @@ export function LoginPage() {
             </Link>
           </div>
 
-          <Button type="submit" size="lg" className="w-full" disabled={isSubmitting}>
-            {isSubmitting ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Entering Workspace...</span>
-              </>
-            ) : (
-              <>
-                <span>Sign In to Workspace</span>
-                <ArrowRight className="h-4 w-4" />
-              </>
-            )}
+          <Button
+            type="submit"
+            size="lg"
+            className="w-full"
+            loading={isSubmitting}
+            loadingText="Entering Workspace..."
+          >
+            <span>Sign In to Workspace</span>
+            <ArrowRight className="h-4 w-4" />
           </Button>
         </form>
 

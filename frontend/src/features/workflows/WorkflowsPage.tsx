@@ -21,6 +21,7 @@ import {
   Loader2,
   Play,
   Plus,
+  RefreshCw,
   Save,
   Trash2,
 } from 'lucide-react';
@@ -31,6 +32,7 @@ import { PageContainer } from '@/components/layout/page-container';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Skeleton, SkeletonCard } from '@/components/ui/loading';
 import { cn } from '@/lib/utils';
 import {
   approveWorkflowRun,
@@ -139,6 +141,7 @@ export function WorkflowsPage() {
 
   const [promptInput, setPromptInput] = useState('');
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
   const [isApproving, setIsApproving] = useState(false);
@@ -172,28 +175,27 @@ export function WorkflowsPage() {
     [loadRunsForWorkflow],
   );
 
-  useEffect(() => {
-    let active = true;
+  const loadInitialWorkflows = useCallback(async () => {
     setIsLoading(true);
-    void Promise.all([fetchWorkflows(), loadTools().catch(() => undefined)])
-      .then(([items]) => {
-        if (!active) return;
-        setWorkflows(items);
-        if (items[0]) {
-          selectWorkflow(items[0]);
-        }
-      })
-      .catch((err) => {
-        if (!active) return;
-        toast.error(err instanceof Error ? err.message : 'Failed to load workflows');
-      })
-      .finally(() => {
-        if (active) setIsLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+    setLoadError(null);
+    try {
+      const [items] = await Promise.all([fetchWorkflows(), loadTools().catch(() => undefined)]);
+      setWorkflows(items);
+      if (items[0]) {
+        selectWorkflow(items[0]);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to load workflows';
+      setLoadError(msg);
+      toast.error(msg);
+    } finally {
+      setIsLoading(false);
+    }
   }, [loadTools, selectWorkflow]);
+
+  useEffect(() => {
+    void loadInitialWorkflows();
+  }, [loadInitialWorkflows]);
 
   const effectiveModel = draft?.model || workflowModel || availableModels[0]?.id || '';
 
@@ -634,11 +636,20 @@ export function WorkflowsPage() {
       />
 
       {isLoading ? (
-        <Card className="flex h-64 items-center justify-center bg-surface">
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin text-primary" />
-            <span>Loading workspace workflows...</span>
-          </div>
+        <div className="space-y-4">
+          <SkeletonCard lines={3} />
+          <Card className="bg-sidebar p-3">
+            <Skeleton className="h-[320px] w-full rounded-lg sm:h-[380px] lg:h-[460px]" />
+          </Card>
+        </div>
+      ) : loadError && workflows.length === 0 ? (
+        <Card className="flex flex-col items-center justify-center gap-3 border-destructive/40 bg-destructive/5 p-8 text-center">
+          <p className="text-sm font-medium text-destructive">Unable to load workflows</p>
+          <p className="text-xs text-secondary-foreground">{loadError}</p>
+          <Button size="sm" variant="outline" onClick={() => void loadInitialWorkflows()}>
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Retry</span>
+          </Button>
         </Card>
       ) : !draft ? (
         <Card className="flex flex-col items-center justify-center gap-3 bg-surface p-10 text-center">
@@ -772,7 +783,7 @@ export function WorkflowsPage() {
                     void handleRun();
                   }
                 }}
-                className="min-w-[240px] flex-1 rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none"
+                className="min-w-0 w-full flex-1 rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground focus:border-primary focus:outline-none sm:w-auto"
               />
               <Button
                 size="sm"
@@ -814,7 +825,7 @@ export function WorkflowsPage() {
               </span>
             </div>
 
-            <div className="relative h-[460px] w-full overflow-hidden rounded-lg border border-border-subtle">
+            <div className="relative h-[320px] w-full overflow-hidden rounded-lg border border-border-subtle sm:h-[380px] lg:h-[460px]">
               <ReactFlow
                 key={draft.id}
                 className="h-full w-full"
@@ -835,7 +846,11 @@ export function WorkflowsPage() {
               >
                 <Background color="rgba(148, 163, 184, 0.16)" gap={20} />
                 <Controls />
-                <MiniMap nodeColor="#38BDF8" maskColor="rgba(8, 9, 15, 0.72)" />
+                <MiniMap
+                  className="!hidden sm:!block"
+                  nodeColor="#38BDF8"
+                  maskColor="rgba(8, 9, 15, 0.72)"
+                />
               </ReactFlow>
             </div>
           </Card>

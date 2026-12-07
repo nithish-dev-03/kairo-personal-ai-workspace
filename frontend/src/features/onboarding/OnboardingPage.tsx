@@ -384,7 +384,7 @@ export function OnboardingPage() {
                     )}
                   </div>
 
-                  <div className="flex items-center justify-between pt-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                     <Button variant="secondary" onClick={() => setStepIndex(1)}>
                       <ArrowLeft className="h-4 w-4" />
                       <span>Back</span>
@@ -430,9 +430,9 @@ export function OnboardingPage() {
                   ].map((item) => (
                     <div
                       key={item.key}
-                      className="flex items-center justify-between gap-4 rounded-lg border border-border-subtle bg-sidebar p-3.5"
+                      className="flex items-start justify-between gap-4 rounded-lg border border-border-subtle bg-sidebar p-3.5"
                     >
-                      <div>
+                      <div className="min-w-0">
                         <p className="text-sm font-medium text-foreground">{item.title}</p>
                         <p className="text-xs text-secondary-foreground">{item.desc}</p>
                       </div>
@@ -445,7 +445,7 @@ export function OnboardingPage() {
                     </div>
                   ))}
 
-                  <div className="flex items-center justify-between pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-3">
                     <Button variant="secondary" onClick={() => setStepIndex(2)}>
                       <ArrowLeft className="h-4 w-4" />
                       <span>Back</span>

@@ -20,6 +20,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
+import { SkeletonCard } from '@/components/ui/loading';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import type { ToolTestExecutionResult } from '@/types';
@@ -226,14 +227,25 @@ export function ToolsPage() {
       </div>
 
       <div className="grid gap-6 lg:grid-cols-12">
-        <div className="space-y-3 lg:col-span-5">
+        <div className="min-w-0 space-y-3 lg:col-span-5">
           <h2 className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
             Available Tools
           </h2>
 
           {toolsLoading && workspaceTools.length === 0 ? (
-            <Card className="p-6 text-center text-xs text-muted-foreground border-border-subtle bg-surface">
-              Loading workspace tools...
+            <div className="space-y-3">
+              {[1, 2, 3].map((item) => (
+                <SkeletonCard key={item} lines={2} />
+              ))}
+            </div>
+          ) : toolsError && workspaceTools.length === 0 ? (
+            <Card className="space-y-2 border-destructive/40 bg-destructive/5 p-5 text-xs">
+              <p className="font-medium text-destructive">Failed to load workspace tools</p>
+              <p className="text-secondary-foreground">{toolsError}</p>
+              <Button size="sm" variant="outline" onClick={() => void loadTools()}>
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Retry</span>
+              </Button>
             </Card>
           ) : workspaceTools.length === 0 ? (
             <Card className="p-6 text-center text-xs text-muted-foreground border-border-subtle bg-surface">
@@ -321,7 +333,7 @@ export function ToolsPage() {
           )}
         </div>
 
-        <div className="space-y-4 lg:col-span-7">
+        <div className="min-w-0 space-y-4 lg:col-span-7">
           {selectedTool ? (
             <Card className="p-5 border-border-subtle bg-surface space-y-5">
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border-subtle pb-4">
@@ -468,15 +480,12 @@ export function ToolsPage() {
                     type="button"
                     size="sm"
                     onClick={() => void handleRunTest()}
-                    disabled={testingToolId === selectedTool.id}
+                    loading={testingToolId === selectedTool.id}
+                    loadingText="Executing..."
                     className="gap-1.5"
                   >
                     <Play className="h-3.5 w-3.5" />
-                    <span>
-                      {testingToolId === selectedTool.id
-                        ? 'Executing...'
-                        : 'Run Tool Test'}
-                    </span>
+                    <span>Run Tool Test</span>
                   </Button>
                 </div>
                 <textarea

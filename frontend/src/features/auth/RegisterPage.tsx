@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { ArrowRight, Eye, EyeOff, Loader2, Shield } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, Shield } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -226,22 +226,19 @@ export function RegisterPage() {
             <p className="text-xs text-destructive">{errors.acceptTerms.message}</p>
           )}
 
-          <Button type="submit" size="lg" className="w-full" disabled={isSubmitting}>
-            {isSubmitting ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Provisioning Workspace...</span>
-              </>
-            ) : (
-              <>
-                <span>Create Workspace</span>
-                <ArrowRight className="h-4 w-4" />
-              </>
-            )}
+          <Button
+            type="submit"
+            size="lg"
+            className="w-full"
+            loading={isSubmitting}
+            loadingText="Provisioning Workspace..."
+          >
+            <span>Create Workspace</span>
+            <ArrowRight className="h-4 w-4" />
           </Button>
         </form>
 
-        <div className="flex items-center justify-between rounded-xl border border-border-subtle bg-surface/60 px-4 py-3 text-[13px]">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-surface/60 px-4 py-3 text-[13px]">
           <span className="text-secondary-foreground">Already have a workspace?</span>
           <Link to="/login" className="font-medium text-primary hover:underline">
             Sign in →

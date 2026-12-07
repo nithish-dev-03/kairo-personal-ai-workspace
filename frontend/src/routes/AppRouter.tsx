@@ -1,36 +1,93 @@
-import { Loader2 } from 'lucide-react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { AppLayout } from '@/components/layout/app-layout';
-import { AnalyticsPage } from '@/features/analytics/AnalyticsPage';
-import { AssistantPage } from '@/features/assistant/AssistantPage';
+import {
+  FullScreenLoader,
+  PageLoader,
+  type PageLoaderVariant,
+} from '@/components/ui/loading';
 import { ForgotPasswordPage } from '@/features/auth/ForgotPasswordPage';
 import { LoginPage } from '@/features/auth/LoginPage';
 import { RegisterPage } from '@/features/auth/RegisterPage';
 import { ResetPasswordPage } from '@/features/auth/ResetPasswordPage';
-import { DashboardPage } from '@/features/dashboard/DashboardPage';
-import { GitHubIntegrationDetails } from '@/features/integrations/GitHubIntegrationDetails';
-import { IntegrationsPage } from '@/features/integrations/IntegrationsPage';
-import { KnowledgePage } from '@/features/knowledge-base/KnowledgePage';
-import { MemoryPage } from '@/features/memory/MemoryPage';
-import { NotificationsPage } from '@/features/notifications/NotificationsPage';
-import { OnboardingPage } from '@/features/onboarding/OnboardingPage';
-import { SettingsPage } from '@/features/settings/SettingsPage';
-import { TasksPage } from '@/features/tasks/TasksPage';
-import { ToolsPage } from '@/features/tools/ToolsPage';
-import { VoicePage } from '@/features/voice/VoicePage';
-import { WorkflowsPage } from '@/features/workflows/WorkflowsPage';
 import { useAuthStore } from '@/store/useAuthStore';
 
-function AuthLoadingScreen() {
+const DashboardPage = lazy(() =>
+  import('@/features/dashboard/DashboardPage').then((m) => ({
+    default: m.DashboardPage,
+  })),
+);
+const AssistantPage = lazy(() =>
+  import('@/features/assistant/AssistantPage').then((m) => ({
+    default: m.AssistantPage,
+  })),
+);
+const MemoryPage = lazy(() =>
+  import('@/features/memory/MemoryPage').then((m) => ({
+    default: m.MemoryPage,
+  })),
+);
+const KnowledgePage = lazy(() =>
+  import('@/features/knowledge-base/KnowledgePage').then((m) => ({
+    default: m.KnowledgePage,
+  })),
+);
+const TasksPage = lazy(() =>
+  import('@/features/tasks/TasksPage').then((m) => ({
+    default: m.TasksPage,
+  })),
+);
+const WorkflowsPage = lazy(() =>
+  import('@/features/workflows/WorkflowsPage').then((m) => ({
+    default: m.WorkflowsPage,
+  })),
+);
+const ToolsPage = lazy(() =>
+  import('@/features/tools/ToolsPage').then((m) => ({
+    default: m.ToolsPage,
+  })),
+);
+const IntegrationsPage = lazy(() =>
+  import('@/features/integrations/IntegrationsPage').then((m) => ({
+    default: m.IntegrationsPage,
+  })),
+);
+const GitHubIntegrationDetails = lazy(() =>
+  import('@/features/integrations/GitHubIntegrationDetails').then((m) => ({
+    default: m.GitHubIntegrationDetails,
+  })),
+);
+const VoicePage = lazy(() =>
+  import('@/features/voice/VoicePage').then((m) => ({
+    default: m.VoicePage,
+  })),
+);
+const AnalyticsPage = lazy(() =>
+  import('@/features/analytics/AnalyticsPage').then((m) => ({
+    default: m.AnalyticsPage,
+  })),
+);
+const NotificationsPage = lazy(() =>
+  import('@/features/notifications/NotificationsPage').then((m) => ({
+    default: m.NotificationsPage,
+  })),
+);
+const SettingsPage = lazy(() =>
+  import('@/features/settings/SettingsPage').then((m) => ({
+    default: m.SettingsPage,
+  })),
+);
+const OnboardingPage = lazy(() =>
+  import('@/features/onboarding/OnboardingPage').then((m) => ({
+    default: m.OnboardingPage,
+  })),
+);
+
+function withRouteLoader(node: ReactNode, variant: PageLoaderVariant, label: string) {
   return (
-    <div className="min-h-screen bg-background text-foreground flex items-center justify-center">
-      <div className="flex flex-col items-center gap-3 text-center">
-        <Loader2 className="h-6 w-6 animate-spin text-primary" />
-        <p className="font-mono text-xs uppercase tracking-wider text-secondary-foreground">
-          Restoring workspace session...
-        </p>
-      </div>
-    </div>
+    <Suspense fallback={<PageLoader variant={variant} label={label} />}>
+      {node}
+    </Suspense>
   );
 }
 
@@ -39,7 +96,7 @@ export function ProtectedRoute() {
   const location = useLocation();
 
   if (status === 'initializing') {
-    return <AuthLoadingScreen />;
+    return <FullScreenLoader />;
   }
 
   if (status !== 'authenticated') {
@@ -54,7 +111,7 @@ export function PublicOnlyRoute() {
   const status = useAuthStore((s) => s.status);
 
   if (status === 'initializing') {
-    return <AuthLoadingScreen />;
+    return <FullScreenLoader />;
   }
 
   if (status === 'authenticated') {
@@ -66,7 +123,7 @@ export function PublicOnlyRoute() {
 
 /**
  * Centralized application route map connecting Authentication, Onboarding,
- * and all authenticated Kairo workspace screens.
+ * and lazy-loaded workspace screens with layout-matched Suspense loaders.
  */
 export function AppRouter() {
   return (
@@ -81,21 +138,67 @@ export function AppRouter() {
 
       {/* Protected Workspace Flows */}
       <Route element={<ProtectedRoute />}>
-        <Route path="/onboarding" element={<OnboardingPage />} />
+        <Route
+          path="/onboarding"
+          element={withRouteLoader(<OnboardingPage />, 'cards', 'Loading setup')}
+        />
         <Route element={<AppLayout />}>
-          <Route path="/dashboard" element={<DashboardPage />} />
-          <Route path="/assistant" element={<AssistantPage />} />
-          <Route path="/memory" element={<MemoryPage />} />
-          <Route path="/knowledge" element={<KnowledgePage />} />
-          <Route path="/tasks" element={<TasksPage />} />
-          <Route path="/workflows" element={<WorkflowsPage />} />
-          <Route path="/tools" element={<ToolsPage />} />
-          <Route path="/integrations" element={<IntegrationsPage />} />
-          <Route path="/integrations/github" element={<GitHubIntegrationDetails />} />
-          <Route path="/voice" element={<VoicePage />} />
-          <Route path="/analytics" element={<AnalyticsPage />} />
-          <Route path="/notifications" element={<NotificationsPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
+          <Route
+            path="/dashboard"
+            element={withRouteLoader(<DashboardPage />, 'dashboard', 'Loading overview')}
+          />
+          <Route
+            path="/assistant"
+            element={withRouteLoader(<AssistantPage />, 'assistant', 'Loading assistant')}
+          />
+          <Route
+            path="/memory"
+            element={withRouteLoader(<MemoryPage />, 'cards', 'Loading memory vault')}
+          />
+          <Route
+            path="/knowledge"
+            element={withRouteLoader(<KnowledgePage />, 'cards', 'Loading knowledge base')}
+          />
+          <Route
+            path="/tasks"
+            element={withRouteLoader(<TasksPage />, 'list', 'Loading tasks')}
+          />
+          <Route
+            path="/workflows"
+            element={withRouteLoader(<WorkflowsPage />, 'workflows', 'Loading workflows')}
+          />
+          <Route
+            path="/tools"
+            element={withRouteLoader(<ToolsPage />, 'cards', 'Loading AI tools')}
+          />
+          <Route
+            path="/integrations"
+            element={withRouteLoader(<IntegrationsPage />, 'cards', 'Loading integrations')}
+          />
+          <Route
+            path="/integrations/github"
+            element={withRouteLoader(
+              <GitHubIntegrationDetails />,
+              'detail',
+              'Loading GitHub MCP',
+            )}
+          />
+          <Route
+            path="/voice"
+            element={withRouteLoader(<VoicePage />, 'cards', 'Loading voice studio')}
+          />
+          <Route
+            path="/analytics"
+            element={withRouteLoader(<AnalyticsPage />, 'analytics', 'Loading analytics')}
+          />
+          <Route
+            path="/notifications"
+            element={withRouteLoader(<NotificationsPage />, 'list', 'Loading notifications')}
+          />
+          <Route
+            path="/settings"
+            element={withRouteLoader(<SettingsPage />, 'settings', 'Loading settings')}
+          />
         </Route>
       </Route>
 

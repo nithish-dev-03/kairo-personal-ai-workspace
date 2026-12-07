@@ -24,6 +24,7 @@ import { PageContainer } from '@/components/layout/page-container';
 import { CountUp } from '@/components/reactbits/CountUp';
 import { FilterDropdown } from '@/components/shared/filter-dropdown';
 import { SearchInput } from '@/components/shared/search-input';
+import { SkeletonCard } from '@/components/ui/loading';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -57,10 +58,10 @@ const CATEGORY_TABS: Array<{ id: 'all' | MemoryCategory; label: string }> = [
 ];
 
 const GRAPH_POSITIONS = [
-  'top-[16%] left-[12%]',
-  'top-[16%] right-[12%]',
-  'bottom-[14%] right-[12%]',
-  'bottom-[14%] left-[12%]',
+  'top-[10%] left-[6%] sm:top-[16%] sm:left-[12%]',
+  'top-[10%] right-[6%] sm:top-[16%] sm:right-[12%]',
+  'bottom-[10%] right-[6%] sm:bottom-[14%] sm:right-[12%]',
+  'bottom-[10%] left-[6%] sm:bottom-[14%] sm:left-[12%]',
 ] as const;
 
 const GRAPH_COORDS = [
@@ -780,10 +781,11 @@ export function MemoryPage() {
           </div>
 
           {memoriesLoading && memories.length === 0 ? (
-            <Card className="flex items-center justify-center gap-2 bg-sidebar p-12 text-xs text-secondary-foreground">
-              <Loader2 className="h-4 w-4 animate-spin text-primary" />
-              <span>Loading workspace memories...</span>
-            </Card>
+            <div className="space-y-2.5" aria-busy="true" aria-label="Loading workspace memories">
+              <SkeletonCard lines={3} />
+              <SkeletonCard lines={3} />
+              <SkeletonCard lines={3} />
+            </div>
           ) : filtered.length === 0 ? (
             <EmptyState
               icon={<Brain className="h-5 w-5" />}
@@ -867,7 +869,7 @@ export function MemoryPage() {
                       </div>
                     </div>
 
-                    <p className="text-[15px] leading-relaxed text-foreground">
+                    <p className="text-[15px] leading-relaxed text-foreground [overflow-wrap:anywhere]">
                       {mem.content}
                     </p>
 
@@ -972,7 +974,7 @@ export function MemoryPage() {
                     }
                   }}
                   className={cn(
-                    'absolute z-10 flex max-w-[140px] flex-col items-center group',
+                    'absolute z-10 flex max-w-[96px] sm:max-w-[140px] flex-col items-center group',
                     GRAPH_POSITIONS[idx],
                   )}
                 >
@@ -1011,7 +1013,7 @@ export function MemoryPage() {
                 <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
                   Source Context Snippet
                 </span>
-                <div className="rounded-lg border border-border-subtle bg-surface-lowest p-3 font-mono text-xs leading-relaxed text-secondary-foreground">
+                <div className="rounded-lg border border-border-subtle bg-surface-lowest p-3 font-mono text-xs leading-relaxed text-secondary-foreground [overflow-wrap:anywhere]">
                   {selectedMemory.sourceSnippet}
                 </div>
               </div>

@@ -17,6 +17,7 @@ import { PageContainer } from '@/components/layout/page-container';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { SkeletonCard } from '@/components/ui/loading';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import type { NotificationCategory } from '@/types';
@@ -31,6 +32,8 @@ const CATEGORY_ICONS: Record<NotificationCategory, typeof Bell> = {
 export function NotificationsPage() {
   const navigate = useNavigate();
   const notifications = useWorkspaceStore((s) => s.notifications);
+  const workspaceLoading = useWorkspaceStore((s) => s.workspaceLoading);
+  const workspaceBootstrapped = useWorkspaceStore((s) => s.workspaceBootstrapped);
   const markRead = useWorkspaceStore((s) => s.markNotificationRead);
   const markAllRead = useWorkspaceStore((s) => s.markAllNotificationsRead);
   const clearAll = useWorkspaceStore((s) => s.clearNotifications);
@@ -113,7 +116,13 @@ export function NotificationsPage() {
         ))}
       </div>
 
-      {filtered.length === 0 ? (
+      {workspaceLoading && !workspaceBootstrapped ? (
+        <div className="space-y-3">
+          {[1, 2, 3].map((item) => (
+            <SkeletonCard key={item} lines={2} />
+          ))}
+        </div>
+      ) : filtered.length === 0 ? (
         <EmptyState
           icon={<Bell className="h-5 w-5" />}
           title="All caught up"

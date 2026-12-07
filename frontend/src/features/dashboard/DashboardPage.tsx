@@ -21,6 +21,7 @@ import {
 import { toast } from 'sonner';
 import { PageContainer } from '@/components/layout/page-container';
 import { FadeContent } from '@/components/reactbits/FadeContent';
+import { PageLoader } from '@/components/ui/loading';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -78,6 +79,10 @@ function selectDashboardPillModels(
 export function DashboardPage() {
   const navigate = useNavigate();
   const user = useWorkspaceStore((s) => s.user);
+  const workspaceLoading = useWorkspaceStore((s) => s.workspaceLoading);
+  const workspaceBootstrapped = useWorkspaceStore((s) => s.workspaceBootstrapped);
+  const workspaceError = useWorkspaceStore((s) => s.workspaceError);
+  const bootstrapWorkspace = useWorkspaceStore((s) => s.bootstrapWorkspace);
   const provider = useWorkspaceStore((s) => s.provider);
   const availableModels = useWorkspaceStore((s) => s.availableModels);
   const dashboardModel = useWorkspaceStore((s) => s.getSectionModel('dashboard'));
@@ -243,8 +248,27 @@ export function DashboardPage() {
     navigate('/assistant');
   }
 
+  if (workspaceLoading && !workspaceBootstrapped) {
+    return <PageLoader variant="dashboard" label="Loading workspace overview" />;
+  }
+
   return (
     <PageContainer className="space-y-5">
+      {workspaceError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-2.5 text-xs text-destructive"
+        >
+          <span>{workspaceError}</span>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => void bootstrapWorkspace()}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
       <FadeContent>
         {/* Top Workspace Command Bar */}
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border-subtle bg-sidebar/70 px-5 py-4 glass-surface">

@@ -11,7 +11,6 @@ import {
   Edit3,
   Kanban,
   ListTodo,
-  Loader2,
   Plus,
   RefreshCw,
   Trash2,
@@ -23,6 +22,7 @@ import { PageHeader } from '@/components/common/page-header';
 import { PageContainer } from '@/components/layout/page-container';
 import { FilterDropdown } from '@/components/shared/filter-dropdown';
 import { SearchInput } from '@/components/shared/search-input';
+import { SkeletonCard } from '@/components/ui/loading';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -506,10 +506,11 @@ export function TasksPage() {
 
       {/* Loading skeleton state */}
       {tasksLoading && tasks.length === 0 ? (
-        <Card className="flex items-center justify-center gap-2 bg-sidebar p-12 text-xs text-secondary-foreground">
-          <Loader2 className="h-4 w-4 animate-spin text-primary" />
-          <span>Loading workspace tasks...</span>
-        </Card>
+        <div className="space-y-2.5" aria-busy="true" aria-label="Loading workspace tasks">
+          <SkeletonCard lines={2} />
+          <SkeletonCard lines={2} />
+          <SkeletonCard lines={2} />
+        </div>
       ) : (
         <>
           {/* LIST VIEW */}
@@ -761,7 +762,7 @@ export function TasksPage() {
                                 <div className="min-w-0 space-y-1">
                                   <p
                                     className={cn(
-                                      'text-[13px] font-medium',
+                                      'text-[13px] font-medium [overflow-wrap:anywhere]',
                                       done
                                         ? 'line-through text-muted-foreground'
                                         : 'text-foreground',
@@ -895,7 +896,7 @@ export function TasksPage() {
                 ))}
               </div>
 
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-4 lg:grid-cols-7">
                 {calendarDays.map((cell) => {
                   const dayTasks = filteredTasks.filter((t) => t.dueDate === cell.iso);
                   const isToday = cell.iso === todayIso;

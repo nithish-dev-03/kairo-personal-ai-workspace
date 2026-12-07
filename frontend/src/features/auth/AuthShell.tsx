@@ -12,9 +12,9 @@ interface AuthShellProps {
  */
 export function AuthShell({ children }: AuthShellProps) {
   return (
-    <div className="relative min-h-screen w-full flex flex-col lg:flex-row bg-transparent text-foreground selection:bg-primary-muted selection:text-primary">
+    <div className="relative min-h-dvh w-full flex flex-col lg:flex-row bg-transparent text-foreground selection:bg-primary-muted selection:text-primary">
       {/* Left Form Column */}
-      <div className="w-full lg:w-1/2 flex flex-col justify-between min-h-screen bg-background/55 backdrop-blur-xl px-6 lg:px-10 py-6 z-10">
+      <div className="w-full lg:w-1/2 flex flex-col justify-between min-h-dvh bg-background/55 backdrop-blur-xl px-4 sm:px-6 lg:px-10 py-5 sm:py-6 z-10">
         <div className="flex items-center justify-between">
           <Link to="/login" className="flex items-center gap-2.5 group">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-surface">
@@ -37,7 +37,7 @@ export function AuthShell({ children }: AuthShellProps) {
           <FadeContent yOffset={8}>{children}</FadeContent>
         </main>
 
-        <footer className="flex items-center justify-between pt-4 text-[11px] text-secondary-foreground">
+        <footer className="flex flex-wrap items-center justify-between gap-2 pt-4 text-[11px] text-secondary-foreground">
           <span>© 2026 Kairo Workspace</span>
           <div className="flex items-center gap-4">
             <Link to="/register" className="hover:text-foreground transition-colors">

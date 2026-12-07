@@ -23,6 +23,7 @@ import {
 import { toast } from 'sonner';
 import { FadeContent } from '@/components/reactbits/FadeContent';
 import { TypingDots } from '@/components/reactbits/TypingDots';
+import { InlineLoader } from '@/components/ui/loading';
 import { MarkdownContent } from '@/components/shared/markdown-content';
 import { cn } from '@/lib/utils';
 import type { ChatMessage } from '@/types';
@@ -385,8 +386,18 @@ export function ChatMessageList({
                 {msg.content ? (
                   <MarkdownContent content={msg.content} />
                 ) : (
-                  <div className="py-2">
+                  <div className="flex flex-wrap items-center gap-2.5 py-2">
                     <TypingDots />
+                    {isStreaming && (
+                      <InlineLoader
+                        size="xs"
+                        label={
+                          (msg.toolCalls?.length ?? 0) > 0
+                            ? 'Synthesizing tool results...'
+                            : 'Connecting & generating response...'
+                        }
+                      />
+                    )}
                   </div>
                 )}
 
