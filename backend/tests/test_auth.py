@@ -1,5 +1,6 @@
 from fastapi.testclient import TestClient
 
+from kairo_api.main import app
 from tests.conftest import auth_headers, register_and_login
 
 
@@ -58,6 +59,39 @@ def test_protected_routes_require_valid_jwt(client: TestClient) -> None:
     bad_token = client.get("/api/v1/auth/me", headers=auth_headers("not-a-valid-jwt"))
     assert bad_token.status_code == 401
     assert bad_token.json()["error"]["code"] == "INVALID_TOKEN"
+
+
+def test_openapi_declares_http_bearer_for_protected_routes() -> None:
+    schema = app.openapi()
+
+    bearer_scheme = schema["components"]["securitySchemes"]["HTTPBearer"]
+    assert bearer_scheme["type"] == "http"
+    assert bearer_scheme["scheme"] == "bearer"
+
+    protected_operation = schema["paths"]["/api/v1/auth/me"]["get"]
+    assert {"HTTPBearer": []} in protected_operation["security"]
+
+    # JSON login and refresh remain public; they are not OAuth password-grant endpoints.
+    login_operation = schema["paths"]["/api/v1/auth/login"]["post"]
+    refresh_operation = schema["paths"]["/api/v1/auth/refresh"]["post"]
+    assert "security" not in login_operation
+    assert "security" not in refresh_operation
+
+
+def test_bearer_authorization_still_uses_existing_json_login(client: TestClient) -> None:
+    registered = register_and_login(
+        client,
+        email="swagger@example.com",
+        password="MySecurePassword!1",
+        name="Swagger Tester",
+    )
+
+    me_res = client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {registered['access_token']}"},
+    )
+    assert me_res.status_code == 200
+    assert me_res.json()["email"] == "swagger@example.com"
 
 
 def test_password_reset_flow(client: TestClient) -> None:
