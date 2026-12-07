@@ -105,6 +105,35 @@ def fetch_gemini_model_catalog(api_key: str) -> list[dict]:
             ) from exc
 
         if response.status_code in (400, 401, 403):
+            try:
+                response_body = response.json()
+                google_error = (
+                    response_body.get("error", {})
+                    if isinstance(response_body, dict)
+                    else {}
+                )
+                if not isinstance(google_error, dict):
+                    google_error = {}
+                google_message = str(
+                    google_error.get("message", "Unknown Google API error")
+                )
+                google_status = str(google_error.get("status", "UNKNOWN"))
+            except (ValueError, TypeError):
+                google_message = "Unable to parse Google error response"
+                google_status = "UNKNOWN"
+
+            # Upstream error text is diagnostic data; never allow it to leak
+            # the user's credential into application logs.
+            google_message = google_message.replace(api_key, "[REDACTED]")[:500]
+            google_status = google_status[:100]
+            logger.error(
+                "Gemini API key validation failed",
+                extra={
+                    "google_status_code": response.status_code,
+                    "google_status": google_status,
+                    "google_message": google_message,
+                },
+            )
             raise AppError(
                 code="INVALID_PROVIDER_KEY",
                 message="Google rejected the provided Gemini API key",
