@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import base64
 import binascii
 import re
@@ -358,8 +360,10 @@ class ConversationResponse(APIModel):
     preview: str
     model: str
     pinned: bool
+    version: int = 1
     updated_at: datetime
     messages: list[MessageResponse] = Field(default_factory=list)
+    context_status: ConversationContextStatusResponse | None = None
 
 
 class PendingConfirmationPayload(APIModel):
@@ -417,6 +421,7 @@ class ChatResponse(APIModel):
     citations: list[ChatCitation] = Field(default_factory=list)
     tool_calls: list[ToolCallBadgeResponse] = Field(default_factory=list)
     pending_confirmations: list[PendingConfirmationPayload] = Field(default_factory=list)
+    context_status: ConversationContextStatusResponse | None = None
 
 
 class VoiceTranscribeResponse(APIModel):
@@ -688,3 +693,220 @@ class WorkflowRunResponse(APIModel):
     duration_ms: int = 0
     started_at: datetime
     completed_at: datetime | None = None
+
+
+# --- Context Management & Conversation Compaction ---
+
+
+CompactionLifecycleState = Literal[
+    "IDLE",
+    "ELIGIBLE",
+    "RECOMMENDED",
+    "PREVIEWING",
+    "AWAITING_CONFIRMATION",
+    "COMPACTING",
+    "COMPLETED",
+    "DISMISSED",
+    "FAILED",
+    "CANCELLED",
+]
+
+
+class ContextManagementSettingsResponse(APIModel):
+    manual_min_pct: int = Field(default=5, ge=1, le=30)
+    smart_threshold_pct: int = Field(default=85, ge=50, le=95)
+    target_usage_pct: int = Field(default=65, ge=30, le=80)
+    smart_recommendations_enabled: bool = True
+    updated_at: datetime | None = None
+
+
+class ContextManagementSettingsUpdate(APIModel):
+    manual_min_pct: int | None = Field(default=None, ge=1, le=30)
+    smart_threshold_pct: int | None = Field(default=None, ge=50, le=95)
+    target_usage_pct: int | None = Field(default=None, ge=30, le=80)
+    smart_recommendations_enabled: bool | None = None
+
+    @model_validator(mode="after")
+    def validate_threshold_vs_target_when_paired(self) -> Self:
+        if (
+            self.smart_threshold_pct is not None
+            and self.target_usage_pct is not None
+            and self.target_usage_pct > self.smart_threshold_pct - 10
+        ):
+            raise ValueError(
+                "Target context usage after compaction must be at least 10 percentage points below the smart compaction threshold."
+            )
+        return self
+
+
+class ContextTokenBreakdown(APIModel):
+    system_tokens: int = 0
+    summary_tokens: int = 0
+    history_tokens: int = 0
+    tools_tokens: int = 0
+    rag_tokens: int = 0
+    attachment_tokens: int = 0
+    total_projected_tokens: int = 0
+
+
+class ActiveCompactionSummary(APIModel):
+    compaction_id: str
+    summary_text: str
+    is_user_edited: bool = False
+    compacted_turn_count: int = 0
+    compacted_message_count: int = 0
+    retained_message_count: int = 0
+    before_tokens: int = 0
+    after_tokens: int = 0
+    saved_tokens: int = 0
+    before_usage_pct: float = 0.0
+    after_usage_pct: float = 0.0
+    summary_tokens: int = 0
+    source_start_message_id: str | None = None
+    source_end_message_id: str | None = None
+    model_used: str = ""
+    compaction_type: str = "MANUAL"
+    completed_at: datetime | None = None
+
+
+class ConversationContextStatusResponse(APIModel):
+    conversation_id: str
+    conversation_version: int = 1
+    provider: str = "gemini"
+    model: str = ""
+    model_context_capacity: int
+    reserved_output_tokens: int
+    safety_margin: int
+    effective_input_budget: int
+    budget_source: Literal[
+        "provider_catalog",
+        "model_family_estimate",
+        "conservative_fallback",
+    ]
+    estimated_input_tokens: int
+    provider_reported_input_tokens: int | None = None
+    measurement_type: Literal["estimated", "hybrid_calibrated", "provider_reported"]
+    usage_pct: float
+    breakdown: ContextTokenBreakdown
+    lifecycle_state: CompactionLifecycleState
+    decision_reason: str
+    decision_explanation: str
+    manual_eligible: bool
+    manual_ineligible_reason: str | None = None
+    smart_recommended: bool
+    smart_dismissed: bool = False
+    approaching_hard_limit: bool = False
+    eligible_turn_count: int = 0
+    total_turn_count: int = 0
+    settings: ContextManagementSettingsResponse
+    active_summary: ActiveCompactionSummary | None = None
+
+
+class CompactionAffectedMessage(APIModel):
+    id: str
+    role: Literal["user", "assistant"]
+    content_preview: str
+    created_at: datetime
+    token_estimate: int = 0
+    has_attachments: bool = False
+    has_tool_calls: bool = False
+
+
+class CompactionPreviewRequest(APIModel):
+    mode: Literal["MANUAL", "SMART_RECOMMENDATION"] = "MANUAL"
+    model: str | None = Field(default=None, max_length=120)
+    regenerate: bool = False
+
+
+class CompactionPreviewResponse(APIModel):
+    compaction_id: str | None = None
+    eligible: bool
+    reason_code: str
+    reason_message: str
+    mode: Literal["MANUAL", "SMART_RECOMMENDATION"]
+    status: CompactionLifecycleState
+    conversation_id: str
+    conversation_version: int
+    model_used: str
+    budget_source: Literal[
+        "provider_catalog",
+        "model_family_estimate",
+        "conservative_fallback",
+    ]
+    effective_input_budget: int
+    before_tokens: int
+    after_tokens: int
+    estimated_saved_tokens: int
+    before_usage_pct: float
+    after_usage_pct: float
+    compacted_turn_count: int
+    compacted_message_count: int
+    retained_turn_count: int
+    retained_message_count: int
+    proposed_summary: str = ""
+    has_existing_user_edited_summary: bool = False
+    affected_messages: list[CompactionAffectedMessage] = Field(default_factory=list)
+    retained_messages: list[CompactionAffectedMessage] = Field(default_factory=list)
+    confirmation_required: bool = True
+    hierarchical_used: bool = False
+
+
+class CompactionConfirmRequest(APIModel):
+    compaction_id: str = Field(min_length=1, max_length=64)
+    expected_conversation_version: int = Field(ge=1)
+    confirm: bool = True
+    edited_summary: str | None = Field(default=None, max_length=40_000)
+
+
+class CompactionHistoryItemResponse(APIModel):
+    id: str
+    conversation_id: str
+    compaction_type: str
+    status: str
+    summary_text: str
+    edited_summary_text: str | None = None
+    is_user_edited: bool = False
+    is_active: bool = False
+    source_start_message_id: str | None = None
+    source_end_message_id: str | None = None
+    source_message_ids: list[str] = Field(default_factory=list)
+    compacted_turn_count: int = 0
+    compacted_message_count: int = 0
+    retained_message_count: int = 0
+    before_tokens: int = 0
+    after_tokens: int = 0
+    saved_tokens: int = 0
+    before_usage_pct: float = 0.0
+    after_usage_pct: float = 0.0
+    effective_input_budget: int = 0
+    model_used: str = ""
+    provider_used: str = "gemini"
+    target_usage_pct: int = 65
+    trigger_threshold_pct: int | None = None
+    conversation_version_before: int = 1
+    conversation_version_after: int | None = None
+    failure_reason_code: str | None = None
+    created_at: datetime
+    completed_at: datetime | None = None
+
+
+class CompactionConfirmResponse(APIModel):
+    compaction_id: str
+    status: CompactionLifecycleState
+    conversation_id: str
+    conversation_version: int
+    context_status: ConversationContextStatusResponse
+    history_item: CompactionHistoryItemResponse
+
+
+class CompactionDismissRequest(APIModel):
+    expected_conversation_version: int | None = Field(default=None, ge=1)
+
+
+class CompactionSummaryUpdateRequest(APIModel):
+    summary_text: str = Field(min_length=10, max_length=40_000)
+    expected_conversation_version: int | None = Field(default=None, ge=1)
+
+
+class CompactionCancelRequest(APIModel):
+    compaction_id: str = Field(min_length=1, max_length=64)

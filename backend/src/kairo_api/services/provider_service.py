@@ -8,6 +8,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from kairo_api.ai.chat.context_budget import model_budget_cache
 from kairo_api.config import get_settings
 from kairo_api.errors import AppError
 from kairo_api.models import ProviderCredential, User
@@ -382,7 +383,7 @@ class ProviderService:
                 status_code=502,
             )
 
-        return [
+        result = [
             GoogleModelResponse(
                 name=str(model.get("name", "")).removeprefix("models/"),
                 display_name=str(model.get("displayName", model.get("name", ""))),
@@ -395,6 +396,11 @@ class ProviderService:
             )
             for model in catalog
         ]
+        model_budget_cache.put_catalog(
+            self.user.id,
+            [(m.name, m.input_token_limit, m.output_token_limit) for m in result],
+        )
+        return result
 
     def resolve_model(self, requested_model: str) -> str:
         """Return requested_model if live, otherwise fall back to a live supported model."""

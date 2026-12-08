@@ -1,4 +1,5 @@
 import type { PendingToolConfirmation, SearchMode } from '@/types';
+import type { BackendConversationContextStatus } from './contextApi';
 import { apiRequest, apiStreamRequest } from './apiClient';
 
 export interface BackendCitation {
@@ -49,8 +50,10 @@ export interface BackendConversation {
   preview: string;
   model: string;
   pinned: boolean;
+  version?: number;
   updated_at: string;
   messages: BackendMessage[];
+  context_status?: BackendConversationContextStatus | null;
 }
 
 export interface ChatResponse {
@@ -65,6 +68,7 @@ export interface ChatResponse {
   citations: BackendCitation[];
   tool_calls?: BackendToolCall[];
   pending_confirmations?: PendingToolConfirmation[];
+  context_status?: BackendConversationContextStatus | null;
 }
 
 export interface ChatToolOptions {
@@ -223,6 +227,7 @@ async function readChatSseStream(
       tool_calls?: BackendToolCall[];
       confirmations?: PendingToolConfirmation[];
       pending_confirmations?: PendingToolConfirmation[];
+      context_status?: BackendConversationContextStatus | null;
     };
 
     if (parsed.type === 'tool_call' && parsed.tool_call) {
@@ -247,6 +252,7 @@ async function readChatSseStream(
         citations: parsed.citations ?? [],
         tool_calls: parsed.tool_calls ?? collectedToolCalls,
         pending_confirmations: parsed.pending_confirmations ?? [],
+        context_status: parsed.context_status ?? null,
       };
       callbacks.onDone?.(finalPayload);
     }

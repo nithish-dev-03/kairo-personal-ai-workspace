@@ -25,7 +25,7 @@ class ConversationRepository:
                 Message.user_id == self.user_id,
                 Message.conversation_id == conversation_id,
             )
-            .order_by(Message.created_at.asc())
+            .order_by(Message.created_at.asc(), Message.id.asc())
         )
         return self.db.scalars(statement).all()
 

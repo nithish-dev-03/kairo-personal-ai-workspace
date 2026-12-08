@@ -18,6 +18,7 @@ from kairo_api.logging_config import configure_logging
 from kairo_api.middleware import RequestContextMiddleware
 from kairo_api.routes.auth import auth_router
 from kairo_api.routes.chat import chat_router
+from kairo_api.routes.context import context_router
 from kairo_api.routes.core import core_router
 from kairo_api.routes.health import health_router
 from kairo_api.routes.integrations import integrations_router
@@ -78,5 +79,6 @@ app.include_router(tools_router)
 app.include_router(integrations_router)
 app.include_router(workflows_router)
 app.include_router(core_router)
+app.include_router(context_router)
 app.include_router(chat_router)
 app.include_router(voice_router)

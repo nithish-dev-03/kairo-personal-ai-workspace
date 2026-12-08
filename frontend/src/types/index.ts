@@ -9,6 +9,8 @@ export interface AIModelOption {
   contextWindow: string;
   latencyTier: 'Fast' | 'Balanced' | 'Reasoning';
   description: string;
+  inputTokenLimit?: number | null;
+  outputTokenLimit?: number | null;
 }
 
 export interface GeminiVoiceOption {
@@ -111,9 +113,162 @@ export interface Conversation {
   group: ConversationGroup;
   updatedAt: string;
   tokenCount: number;
+  version?: number;
   pinned?: boolean;
   model: AIModelId;
   messages: ChatMessage[];
+}
+
+// --- Context Management & Compaction ---
+
+export type CompactionLifecycleState =
+  | 'IDLE'
+  | 'ELIGIBLE'
+  | 'RECOMMENDED'
+  | 'PREVIEWING'
+  | 'AWAITING_CONFIRMATION'
+  | 'COMPACTING'
+  | 'COMPLETED'
+  | 'DISMISSED'
+  | 'FAILED'
+  | 'CANCELLED';
+
+export interface ContextManagementSettings {
+  manualMinPct: number;
+  smartThresholdPct: number;
+  targetUsagePct: number;
+  smartRecommendationsEnabled: boolean;
+  updatedAt?: string | null;
+}
+
+export interface ContextTokenBreakdown {
+  systemTokens: number;
+  summaryTokens: number;
+  historyTokens: number;
+  toolsTokens: number;
+  ragTokens: number;
+  attachmentTokens: number;
+  totalProjectedTokens: number;
+}
+
+export interface ActiveCompactionSummary {
+  compactionId: string;
+  summaryText: string;
+  isUserEdited: boolean;
+  compactedTurnCount: number;
+  compactedMessageCount: number;
+  retainedMessageCount: number;
+  beforeTokens: number;
+  afterTokens: number;
+  savedTokens: number;
+  beforeUsagePct: number;
+  afterUsagePct: number;
+  summaryTokens: number;
+  sourceStartMessageId?: string | null;
+  sourceEndMessageId?: string | null;
+  modelUsed: string;
+  compactionType: string;
+  completedAt?: string | null;
+}
+
+export interface ConversationContextStatus {
+  conversationId: string;
+  conversationVersion: number;
+  provider: string;
+  model: string;
+  modelContextCapacity: number;
+  reservedOutputTokens: number;
+  safetyMargin: number;
+  effectiveInputBudget: number;
+  budgetSource: 'provider_catalog' | 'model_family_estimate' | 'conservative_fallback';
+  estimatedInputTokens: number;
+  providerReportedInputTokens?: number | null;
+  measurementType: 'estimated' | 'hybrid_calibrated' | 'provider_reported';
+  usagePct: number;
+  breakdown: ContextTokenBreakdown;
+  lifecycleState: CompactionLifecycleState;
+  decisionReason: string;
+  decisionExplanation: string;
+  manualEligible: boolean;
+  manualIneligibleReason?: string | null;
+  smartRecommended: boolean;
+  smartDismissed: boolean;
+  approachingHardLimit: boolean;
+  eligibleTurnCount: number;
+  totalTurnCount: number;
+  settings: ContextManagementSettings;
+  activeSummary?: ActiveCompactionSummary | null;
+}
+
+export interface CompactionAffectedMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  contentPreview: string;
+  createdAt: string;
+  tokenEstimate: number;
+  hasAttachments: boolean;
+  hasToolCalls: boolean;
+}
+
+export interface CompactionPreview {
+  compactionId?: string | null;
+  eligible: boolean;
+  reasonCode: string;
+  reasonMessage: string;
+  mode: 'MANUAL' | 'SMART_RECOMMENDATION';
+  status: CompactionLifecycleState;
+  conversationId: string;
+  conversationVersion: number;
+  modelUsed: string;
+  budgetSource: 'provider_catalog' | 'model_family_estimate' | 'conservative_fallback';
+  effectiveInputBudget: number;
+  beforeTokens: number;
+  afterTokens: number;
+  estimatedSavedTokens: number;
+  beforeUsagePct: number;
+  afterUsagePct: number;
+  compactedTurnCount: number;
+  compactedMessageCount: number;
+  retainedTurnCount: number;
+  retainedMessageCount: number;
+  proposedSummary: string;
+  hasExistingUserEditedSummary: boolean;
+  affectedMessages: CompactionAffectedMessage[];
+  retainedMessages: CompactionAffectedMessage[];
+  confirmationRequired: boolean;
+  hierarchicalUsed: boolean;
+}
+
+export interface CompactionHistoryItem {
+  id: string;
+  conversationId: string;
+  compactionType: string;
+  status: string;
+  summaryText: string;
+  editedSummaryText?: string | null;
+  isUserEdited: boolean;
+  isActive: boolean;
+  sourceStartMessageId?: string | null;
+  sourceEndMessageId?: string | null;
+  sourceMessageIds: string[];
+  compactedTurnCount: number;
+  compactedMessageCount: number;
+  retainedMessageCount: number;
+  beforeTokens: number;
+  afterTokens: number;
+  savedTokens: number;
+  beforeUsagePct: number;
+  afterUsagePct: number;
+  effectiveInputBudget: number;
+  modelUsed: string;
+  providerUsed: string;
+  targetUsagePct: number;
+  triggerThresholdPct?: number | null;
+  conversationVersionBefore: number;
+  conversationVersionAfter?: number | null;
+  failureReasonCode?: string | null;
+  createdAt: string;
+  completedAt?: string | null;
 }
 
 // --- Memory Management ---

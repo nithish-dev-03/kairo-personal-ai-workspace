@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from sqlalchemy.orm import Session
 
 from kairo_api.errors import AppError
-from kairo_api.models import Conversation, Message
+from kairo_api.models import Conversation, ConversationCompaction, Message
 from kairo_api.repositories import ConversationRepository, Repository
 from kairo_api.schemas import ConversationCreate, ConversationUpdate, MessageUpdate
 
@@ -52,6 +52,10 @@ class ConversationService:
         for field, value in changes.items():
             setattr(conversation, field, value)
 
+        if "model" in changes:
+            conversation.version = int(conversation.version) + 1
+            conversation.last_provider_input_tokens = None
+
         conversation.updated_at = datetime.now(UTC)
         self.db.commit()
         self.db.refresh(conversation)
@@ -96,6 +100,13 @@ class ConversationService:
                 status_code=400,
             )
         message.content = clean
+        conversation.version = int(conversation.version) + 1
+        conversation.last_provider_input_tokens = None
+        if conversation.active_compaction_id:
+            active_comp = self.db.get(ConversationCompaction, conversation.active_compaction_id)
+            if active_comp and message.id in (active_comp.source_message_ids or []):
+                active_comp.is_active = False
+                conversation.active_compaction_id = None
         conversation.updated_at = datetime.now(UTC)
         self.db.commit()
         self.db.refresh(message)
@@ -103,6 +114,14 @@ class ConversationService:
 
     def delete_message(self, conversation_id: str, message_id: str) -> None:
         conversation, message = self._get_message(conversation_id, message_id)
+        deleted_id = message.id
         self.db.delete(message)
+        conversation.version = int(conversation.version) + 1
+        conversation.last_provider_input_tokens = None
+        if conversation.active_compaction_id:
+            active_comp = self.db.get(ConversationCompaction, conversation.active_compaction_id)
+            if active_comp and deleted_id in (active_comp.source_message_ids or []):
+                active_comp.is_active = False
+                conversation.active_compaction_id = None
         conversation.updated_at = datetime.now(UTC)
         self.db.commit()

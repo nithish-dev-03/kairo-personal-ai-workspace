@@ -71,6 +71,10 @@ import {
   updateWorkspaceTool,
   type BackendWorkspaceTool,
 } from '@/services/toolsApi';
+import {
+  fetchContextSettings,
+  updateContextSettings,
+} from '@/services/contextApi';
 import type { BackendUser } from '@/services/authApi';
 import {
   DEFAULT_THEME_COLORS,
@@ -83,6 +87,7 @@ import type {
   AIProviderConfig,
   ChunkStrategy,
   ClientLocationSnapshot,
+  ContextManagementSettings,
   GeminiVoiceOption,
   KnowledgeCollection,
   KnowledgeDocument,
@@ -329,6 +334,8 @@ function mapModel(model: GoogleModelResponse): AIModelOption {
     contextWindow: contextK,
     latencyTier: tier,
     description: model.description || 'Live Gemini generateContent model',
+    inputTokenLimit: model.input_token_limit ?? null,
+    outputTokenLimit: model.output_token_limit ?? null,
   };
 }
 
@@ -468,6 +475,16 @@ interface WorkspaceState {
   preferences: WorkspacePreferences;
   updatePreferences: (patch: Partial<WorkspacePreferences>) => void;
   resetPreferences: () => void;
+
+  // Context Management Settings (server-authoritative)
+  contextSettings: ContextManagementSettings;
+  contextSettingsLoading: boolean;
+  contextSettingsLoaded: boolean;
+  contextSettingsError: string | null;
+  loadContextSettings: () => Promise<void>;
+  saveContextSettings: (
+    patch: Partial<Omit<ContextManagementSettings, 'updatedAt'>>,
+  ) => Promise<ContextManagementSettings>;
 
   // Provider & Live Models
   provider: AIProviderConfig;
@@ -673,6 +690,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       get().loadNotifications(),
       get().loadTools(),
       get().loadGitHubDetail(),
+      get().loadContextSettings(),
     ]);
 
     const rejected = results.find((r) => r.status === 'rejected');
@@ -729,6 +747,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       integrationsLoading: false,
       integrationsLoaded: false,
       integrationsError: null,
+      contextSettings: {
+        manualMinPct: 5,
+        smartThresholdPct: 85,
+        targetUsagePct: 65,
+        smartRecommendationsEnabled: true,
+        updatedAt: null,
+      },
+      contextSettingsLoading: false,
+      contextSettingsLoaded: false,
+      contextSettingsError: null,
     }),
 
   user: DEFAULT_USER,
@@ -757,6 +785,77 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       // Ignore storage access errors.
     }
     set({ preferences: DEFAULT_PREFERENCES });
+  },
+
+  contextSettings: {
+    manualMinPct: 5,
+    smartThresholdPct: 85,
+    targetUsagePct: 65,
+    smartRecommendationsEnabled: true,
+    updatedAt: null,
+  },
+  contextSettingsLoading: false,
+  contextSettingsLoaded: false,
+  contextSettingsError: null,
+
+  loadContextSettings: async () => {
+    if (get().contextSettingsLoading) return;
+    set({ contextSettingsLoading: true, contextSettingsError: null });
+    try {
+      const settings = await fetchContextSettings();
+      set({
+        contextSettings: settings,
+        contextSettingsLoaded: true,
+        contextSettingsLoading: false,
+      });
+    } catch (err) {
+      set({
+        contextSettingsLoading: false,
+        contextSettingsError:
+          err instanceof ApiError && err.status === 404
+            ? null
+            : err instanceof Error
+              ? err.message
+              : 'Unable to load context settings',
+      });
+    }
+  },
+
+  saveContextSettings: async (patch) => {
+    const current = get().contextSettings;
+    const nextThreshold = patch.smartThresholdPct ?? current.smartThresholdPct;
+    const nextTarget = patch.targetUsagePct ?? current.targetUsagePct;
+    if (nextTarget > nextThreshold - 10) {
+      const msg = `Target context usage (${nextTarget}%) must be at least 10 percentage points below the smart compaction threshold (${nextThreshold}%).`;
+      set({ contextSettingsError: msg });
+      throw new Error(msg);
+    }
+    set({ contextSettingsLoading: true, contextSettingsError: null });
+    try {
+      const saved = await updateContextSettings({
+        ...(patch.manualMinPct !== undefined ? { manual_min_pct: patch.manualMinPct } : {}),
+        ...(patch.smartThresholdPct !== undefined
+          ? { smart_threshold_pct: patch.smartThresholdPct }
+          : {}),
+        ...(patch.targetUsagePct !== undefined
+          ? { target_usage_pct: patch.targetUsagePct }
+          : {}),
+        ...(patch.smartRecommendationsEnabled !== undefined
+          ? { smart_recommendations_enabled: patch.smartRecommendationsEnabled }
+          : {}),
+      });
+      set({
+        contextSettings: saved,
+        contextSettingsLoaded: true,
+        contextSettingsLoading: false,
+        contextSettingsError: null,
+      });
+      return saved;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to save context settings';
+      set({ contextSettingsLoading: false, contextSettingsError: msg });
+      throw err;
+    }
   },
 
   provider: DEFAULT_PROVIDER,

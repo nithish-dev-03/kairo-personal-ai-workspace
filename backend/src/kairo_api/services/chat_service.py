@@ -7,6 +7,10 @@ from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
+from kairo_api.ai.chat.context_budget import (
+    ContextBudgetResolver,
+    ContextTokenCounter,
+)
 from kairo_api.ai.chat.pipeline import ChatPipeline
 from kairo_api.ai.embeddings.base import EmbeddingProvider
 from kairo_api.ai.integrations.github import GitHubToolAdapter
@@ -25,16 +29,21 @@ from kairo_api.ai.tools import (
     execute_tool,
 )
 from kairo_api.errors import AppError
-from kairo_api.models import Conversation, Message
+from kairo_api.models import Conversation, ConversationCompaction, Message, User
 from kairo_api.repositories import ConversationRepository, Repository
 from kairo_api.schemas import (
     ChatCitation,
     ChatRequest,
     ChatResponse,
+    ConversationContextStatusResponse,
     PendingConfirmationPayload,
     RegenerateRequest,
     TokenUsage,
     ToolCallBadgeResponse,
+)
+from kairo_api.services.context_service import (
+    ContextCompactionService,
+    _effective_summary_text,
 )
 from kairo_api.services.tool_service import ToolService
 
@@ -200,10 +209,77 @@ class ChatService:
             entries.append(item)
         return entries
 
+    def _resolve_active_context_window(
+        self,
+        *,
+        conversation: Conversation,
+        stored_messages: list[Message],
+        model: str,
+        upper_bound_idx: int | None = None,
+    ) -> tuple[list[dict], str | None, int]:
+        """Return (retained_history_dicts, active_summary_text, max_context_chars)."""
+        scoped_messages = (
+            stored_messages[: upper_bound_idx + 1]
+            if upper_bound_idx is not None
+            else stored_messages
+        )
+        active_summary: str | None = None
+        retained_messages = scoped_messages
+
+        if conversation.active_compaction_id:
+            active_comp = self.db.get(
+                ConversationCompaction, conversation.active_compaction_id
+            )
+            if (
+                active_comp is not None
+                and active_comp.conversation_id == conversation.id
+                and active_comp.workspace_id == self.workspace_id
+                and active_comp.user_id == self.user_id
+                and active_comp.is_active
+                and active_comp.status == "COMPLETED"
+            ):
+                cutoff_id = active_comp.source_end_message_id
+                if cutoff_id and any(m.id == cutoff_id for m in scoped_messages):
+                    active_summary = _effective_summary_text(active_comp)
+                    retained_messages = ContextTokenCounter.slice_active_messages(
+                        scoped_messages, cutoff_id
+                    )
+
+        budget = ContextBudgetResolver().resolve(
+            user_id=self.user_id,
+            model=model,
+            provider="gemini",
+        )
+        max_chars = max(8_000, int(budget.effective_input_budget * 3.6))
+        return self._history_entries(retained_messages), active_summary, max_chars
+
+    def _evaluate_context_status_safe(
+        self,
+        conversation_id: str,
+        model: str,
+    ) -> ConversationContextStatusResponse | None:
+        user = self.db.get(User, self.user_id)
+        if user is None:
+            return None
+        try:
+            svc = ContextCompactionService(
+                db=self.db,
+                user=user,
+                provider=self.provider,
+            )
+            return svc.evaluate_status(
+                conversation_id,
+                model_override=model,
+                warm_catalog=False,
+            )
+        except Exception:
+            logger.exception("Unable to compute post-turn context status")
+            return None
+
     def _prepare_turn(
         self,
         payload: ChatRequest,
-    ) -> tuple[Conversation, list[dict], str]:
+    ) -> tuple[Conversation, list[dict], str, str | None, int]:
         conversation = self.conversation_repository.get_or_forbid(
             payload.conversation_id,
             resource_name="Conversation",
@@ -217,18 +293,26 @@ class ChatService:
             content=payload.message,
             attachments=attachments_dicts,
         )
+        conversation.version = int(conversation.version) + 1
+        conversation.last_provider_input_tokens = None
+        self.db.commit()
+        self.db.refresh(conversation)
 
         stored_messages = list(
             self.message_repository.list_messages(conversation_id=conversation.id)
         )
-        history = self._history_entries(stored_messages)
+        history, active_summary, max_chars = self._resolve_active_context_window(
+            conversation=conversation,
+            stored_messages=stored_messages,
+            model=model,
+        )
 
-        return conversation, history, model
+        return conversation, history, model, active_summary, max_chars
 
     def _prepare_regenerate(
         self,
         payload: RegenerateRequest,
-    ) -> tuple[Conversation, list[dict], str, str, list[Message]]:
+    ) -> tuple[Conversation, list[dict], str, str, list[Message], str | None, int]:
         conversation = self.conversation_repository.get_or_forbid(
             payload.conversation_id,
             resource_name="Conversation",
@@ -260,9 +344,22 @@ class ChatService:
                     status_code=400,
                 )
             target_user = stored_messages[target_idx]
-            history = self._history_entries(stored_messages[: target_idx + 1])
+            history, active_summary, max_chars = self._resolve_active_context_window(
+                conversation=conversation,
+                stored_messages=stored_messages,
+                model=model,
+                upper_bound_idx=target_idx,
+            )
             trailing = list(stored_messages[target_idx + 1 :])
-            return conversation, history, target_user.content, model, trailing
+            return (
+                conversation,
+                history,
+                target_user.content,
+                model,
+                trailing,
+                active_summary,
+                max_chars,
+            )
 
         last_user_idx = -1
         for idx in range(len(stored_messages) - 1, -1, -1):
@@ -278,11 +375,24 @@ class ChatService:
             )
 
         last_user = stored_messages[last_user_idx]
-        history = self._history_entries(stored_messages[: last_user_idx + 1])
+        history, active_summary, max_chars = self._resolve_active_context_window(
+            conversation=conversation,
+            stored_messages=stored_messages,
+            model=model,
+            upper_bound_idx=last_user_idx,
+        )
         trailing = [
             msg for msg in stored_messages[last_user_idx + 1 :] if msg.role == "assistant"
         ]
-        return conversation, history, last_user.content, model, trailing
+        return (
+            conversation,
+            history,
+            last_user.content,
+            model,
+            trailing,
+            active_summary,
+            max_chars,
+        )
 
     def _persist_assistant_turn(
         self,
@@ -312,6 +422,8 @@ class ChatService:
         )
         self.db.add(assistant_message)
         conversation.model = model
+        conversation.version = int(conversation.version) + 1
+        conversation.last_provider_input_tokens = input_tokens if input_tokens > 0 else None
         conversation.updated_at = datetime.now(UTC)
         self.db.commit()
         self.db.refresh(assistant_message)
@@ -327,6 +439,7 @@ class ChatService:
         citations_dicts: list[dict],
         tool_calls_dicts: list[dict],
         pending_confirmations: list[dict] | None = None,
+        context_status: ConversationContextStatusResponse | None = None,
     ) -> ChatResponse:
         return ChatResponse(
             message_id=assistant_message.id,
@@ -343,6 +456,7 @@ class ChatService:
                 PendingConfirmationPayload(**item)
                 for item in (pending_confirmations or [])
             ],
+            context_status=context_status,
         )
 
     def respond(
@@ -351,7 +465,7 @@ class ChatService:
         *,
         client_ip: str | None = None,
     ) -> ChatResponse:
-        conversation, history, model = self._prepare_turn(payload)
+        conversation, history, model, active_summary, max_chars = self._prepare_turn(payload)
         (
             tools,
             tool_executor,
@@ -378,6 +492,8 @@ class ChatService:
             force_web_search=payload.force_web_search,
             fallback_enabled=fallback_enabled,
             search_service=search_service,
+            historical_summary=active_summary,
+            max_context_chars=max_chars,
         )
         citations_dicts = merge_citation_dicts(
             retrieved.to_citations(),
@@ -393,6 +509,9 @@ class ChatService:
             citations_dicts=citations_dicts,
             tool_calls_dicts=tool_calls_dicts,
         )
+        context_status = self._evaluate_context_status_safe(
+            conversation.id, generated.model
+        )
 
         logger.info(
             "Completed chat turn",
@@ -407,6 +526,7 @@ class ChatService:
             citations_dicts=citations_dicts,
             tool_calls_dicts=tool_calls_dicts,
             pending_confirmations=pending_confirmations,
+            context_status=context_status,
         )
 
     def regenerate(
@@ -415,7 +535,9 @@ class ChatService:
         *,
         client_ip: str | None = None,
     ) -> ChatResponse:
-        conversation, history, query, model, trailing = self._prepare_regenerate(payload)
+        conversation, history, query, model, trailing, active_summary, max_chars = (
+            self._prepare_regenerate(payload)
+        )
         (
             tools,
             tool_executor,
@@ -442,6 +564,8 @@ class ChatService:
             force_web_search=payload.force_web_search,
             fallback_enabled=fallback_enabled,
             search_service=search_service,
+            historical_summary=active_summary,
+            max_context_chars=max_chars,
         )
         citations_dicts = merge_citation_dicts(
             retrieved.to_citations(),
@@ -458,6 +582,9 @@ class ChatService:
             tool_calls_dicts=tool_calls_dicts,
             replace_messages=trailing,
         )
+        context_status = self._evaluate_context_status_safe(
+            conversation.id, generated.model
+        )
 
         return self._build_chat_response(
             assistant_message=assistant_message,
@@ -467,6 +594,7 @@ class ChatService:
             citations_dicts=citations_dicts,
             tool_calls_dicts=tool_calls_dicts,
             pending_confirmations=pending_confirmations,
+            context_status=context_status,
         )
 
     def _stream_pipeline(
@@ -484,6 +612,8 @@ class ChatService:
         search_service: SearchService | None = None,
         replace_messages: list[Message] | None = None,
         pending_confirmations: list[dict] | None = None,
+        historical_summary: str | None = None,
+        max_context_chars: int | None = None,
     ) -> Iterator[str]:
         chunk_iter, retrieved = self.pipeline.stream(
             model=model,
@@ -495,6 +625,8 @@ class ChatService:
             force_web_search=force_web_search,
             fallback_enabled=fallback_enabled,
             search_service=search_service,
+            historical_summary=historical_summary,
+            max_context_chars=max_context_chars,
         )
         base_citations = retrieved.to_citations()
 
@@ -556,6 +688,16 @@ class ChatService:
                     "citations": final_citations,
                     "tool_calls": tool_calls_dicts,
                     "pending_confirmations": pending_confirmations or [],
+                    "context_status": (
+                        ctx_status.model_dump(mode="json")
+                        if (
+                            ctx_status := self._evaluate_context_status_safe(
+                                conversation.id, model
+                            )
+                        )
+                        is not None
+                        else None
+                    ),
                 }
                 yield f"data: {json.dumps(done_payload)}\n\n"
             except AppError as exc:
@@ -572,7 +714,7 @@ class ChatService:
         *,
         client_ip: str | None = None,
     ) -> Iterator[str]:
-        conversation, history, model = self._prepare_turn(payload)
+        conversation, history, model, active_summary, max_chars = self._prepare_turn(payload)
         (
             tools,
             tool_executor,
@@ -601,6 +743,8 @@ class ChatService:
             fallback_enabled=fallback_enabled,
             search_service=search_service,
             pending_confirmations=pending_confirmations,
+            historical_summary=active_summary,
+            max_context_chars=max_chars,
         )
 
     def stream_regenerate(
@@ -609,7 +753,9 @@ class ChatService:
         *,
         client_ip: str | None = None,
     ) -> Iterator[str]:
-        conversation, history, query, model, trailing = self._prepare_regenerate(payload)
+        conversation, history, query, model, trailing, active_summary, max_chars = (
+            self._prepare_regenerate(payload)
+        )
         (
             tools,
             tool_executor,
@@ -639,4 +785,6 @@ class ChatService:
             search_service=search_service,
             replace_messages=trailing,
             pending_confirmations=pending_confirmations,
+            historical_summary=active_summary,
+            max_context_chars=max_chars,
         )

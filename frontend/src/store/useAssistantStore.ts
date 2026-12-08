@@ -15,12 +15,26 @@ import {
   type ChatToolOptions,
   type StreamCallbacks,
 } from '@/services/chatApi';
+import {
+  cancelConversationCompactionPreview,
+  confirmConversationCompaction,
+  dismissSmartCompactionRecommendation,
+  fetchCompactionHistory,
+  fetchConversationContextStatus,
+  mapConversationContextStatus,
+  previewConversationCompaction,
+  restoreCompactionVersion,
+  updateActiveCompactionSummary,
+} from '@/services/contextApi';
 import type {
   AIModelId,
   ChatImageAttachment,
   ChatMessage,
   CitationSource,
+  CompactionHistoryItem,
+  CompactionPreview,
   Conversation,
+  ConversationContextStatus,
   ToolCallBadge,
 } from '@/types';
 import { useWorkspaceStore } from './useWorkspaceStore';
@@ -34,10 +48,39 @@ interface AssistantState {
   error: string | null;
   streamAbortController: AbortController | null;
 
+  // Context Management & Compaction state (server-authoritative + transient preview UI)
+  contextStatusByConvId: Record<string, ConversationContextStatus>;
+  contextLoadingByConvId: Record<string, boolean>;
+  contextErrorByConvId: Record<string, string | null>;
+  compactionHistoryByConvId: Record<string, CompactionHistoryItem[]>;
+  compactionHistoryLoadingByConvId: Record<string, boolean>;
+  sessionSnoozedVersionByConvId: Record<string, number>;
+  activePreview: CompactionPreview | null;
+  previewModalOpen: boolean;
+  previewLoading: boolean;
+  previewError: string | null;
+  confirmingCompaction: boolean;
+  confirmError: string | null;
+  updatingSummary: boolean;
+  restoringCompactionId: string | null;
+
   initialize: () => Promise<void>;
   resetAssistant: () => void;
   setActiveConversation: (id: string) => void;
   loadConversationDetail: (id: string) => Promise<void>;
+  loadContextStatus: (id: string, modelOverride?: string) => Promise<void>;
+  loadCompactionHistory: (id: string) => Promise<void>;
+  openCompactionPreview: (
+    id: string,
+    mode: 'MANUAL' | 'SMART_RECOMMENDATION',
+    options?: { regenerate?: boolean },
+  ) => Promise<CompactionPreview | null>;
+  confirmCompaction: (editedSummary?: string) => Promise<void>;
+  cancelCompactionPreview: () => void;
+  dismissSmartRecommendation: (id: string) => Promise<void>;
+  snoozeSmartRecommendation: (id: string) => void;
+  updateActiveSummary: (id: string, summaryText: string) => Promise<void>;
+  restoreCompaction: (id: string, compactionId: string) => Promise<void>;
   setDraftPrompt: (prompt: string) => void;
   createConversation: (initialTitle?: string, modelOverride?: string) => Promise<string>;
   renameConversation: (id: string, title: string) => Promise<void>;
@@ -186,6 +229,7 @@ function mapConversation(apiConversation: BackendConversation): Conversation {
     group: 'Today',
     updatedAt: formatTimestamp(apiConversation.updated_at),
     tokenCount,
+    version: apiConversation.version ?? 1,
     pinned: apiConversation.pinned,
     model: apiConversation.model as AIModelId,
     messages,
@@ -209,6 +253,20 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
   isStreaming: false,
   error: null,
   streamAbortController: null,
+  contextStatusByConvId: {},
+  contextLoadingByConvId: {},
+  contextErrorByConvId: {},
+  compactionHistoryByConvId: {},
+  compactionHistoryLoadingByConvId: {},
+  sessionSnoozedVersionByConvId: {},
+  activePreview: null,
+  previewModalOpen: false,
+  previewLoading: false,
+  previewError: null,
+  confirmingCompaction: false,
+  confirmError: null,
+  updatingSummary: false,
+  restoringCompactionId: null,
 
   resetAssistant: () => {
     get().streamAbortController?.abort();
@@ -220,6 +278,20 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
       isStreaming: false,
       error: null,
       streamAbortController: null,
+      contextStatusByConvId: {},
+      contextLoadingByConvId: {},
+      contextErrorByConvId: {},
+      compactionHistoryByConvId: {},
+      compactionHistoryLoadingByConvId: {},
+      sessionSnoozedVersionByConvId: {},
+      activePreview: null,
+      previewModalOpen: false,
+      previewLoading: false,
+      previewError: null,
+      confirmingCompaction: false,
+      confirmError: null,
+      updatingSummary: false,
+      restoringCompactionId: null,
     });
   },
 
@@ -255,17 +327,262 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
     try {
       const detail = await fetchConversation(id);
       const mapped = mapConversation(detail);
-      set((state) => ({
-        conversations: replaceConversation(state.conversations, mapped),
-      }));
+      set((state) => {
+        const nextStatusMap = { ...state.contextStatusByConvId };
+        if (detail.context_status) {
+          nextStatusMap[id] = mapConversationContextStatus(detail.context_status);
+        }
+        return {
+          conversations: replaceConversation(state.conversations, mapped),
+          contextStatusByConvId: nextStatusMap,
+        };
+      });
     } catch {
       // Keep list preview if detail fetch fails transiently.
     }
   },
 
+  loadContextStatus: async (id, modelOverride) => {
+    if (!id) return;
+    set((state) => ({
+      contextLoadingByConvId: { ...state.contextLoadingByConvId, [id]: true },
+      contextErrorByConvId: { ...state.contextErrorByConvId, [id]: null },
+    }));
+    try {
+      const status = await fetchConversationContextStatus(id, modelOverride);
+      set((state) => ({
+        contextStatusByConvId: { ...state.contextStatusByConvId, [id]: status },
+        contextLoadingByConvId: { ...state.contextLoadingByConvId, [id]: false },
+      }));
+    } catch (err) {
+      set((state) => ({
+        contextLoadingByConvId: { ...state.contextLoadingByConvId, [id]: false },
+        contextErrorByConvId: {
+          ...state.contextErrorByConvId,
+          [id]: err instanceof Error ? err.message : null,
+        },
+      }));
+    }
+  },
+
+  loadCompactionHistory: async (id) => {
+    if (!id) return;
+    set((state) => ({
+      compactionHistoryLoadingByConvId: {
+        ...state.compactionHistoryLoadingByConvId,
+        [id]: true,
+      },
+    }));
+    try {
+      const page = await fetchCompactionHistory(id, 0, 25);
+      set((state) => ({
+        compactionHistoryByConvId: {
+          ...state.compactionHistoryByConvId,
+          [id]: page.items,
+        },
+        compactionHistoryLoadingByConvId: {
+          ...state.compactionHistoryLoadingByConvId,
+          [id]: false,
+        },
+      }));
+    } catch {
+      set((state) => ({
+        compactionHistoryLoadingByConvId: {
+          ...state.compactionHistoryLoadingByConvId,
+          [id]: false,
+        },
+      }));
+    }
+  },
+
+  openCompactionPreview: async (id, mode, options) => {
+    if (!id || get().previewLoading || get().isStreaming) return null;
+    const conv = get().conversations.find((c) => c.id === id);
+    set({
+      previewLoading: true,
+      previewError: null,
+      confirmError: null,
+      previewModalOpen: true,
+    });
+    try {
+      const preview = await previewConversationCompaction(id, {
+        mode,
+        model: conv?.model || undefined,
+        regenerate: options?.regenerate ?? false,
+      });
+      if (get().activeConversationId !== id) {
+        // User switched away while preview was running; cancel orphan preview silently.
+        if (preview.compactionId) {
+          void cancelConversationCompactionPreview(id, preview.compactionId).catch(() => undefined);
+        }
+        set({ previewLoading: false });
+        return null;
+      }
+      set({
+        activePreview: preview,
+        previewLoading: false,
+        previewError: preview.eligible ? null : preview.reasonMessage,
+      });
+      return preview;
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Unable to generate compaction preview.';
+      set({
+        previewLoading: false,
+        previewError: msg,
+      });
+      return null;
+    }
+  },
+
+  confirmCompaction: async (editedSummary) => {
+    const preview = get().activePreview;
+    if (!preview || !preview.compactionId || get().confirmingCompaction) return;
+    const convId = preview.conversationId;
+    set({ confirmingCompaction: true, confirmError: null });
+    try {
+      const result = await confirmConversationCompaction(convId, {
+        compaction_id: preview.compactionId,
+        expected_conversation_version: preview.conversationVersion,
+        confirm: true,
+        ...(editedSummary !== undefined && editedSummary.trim() !== preview.proposedSummary.trim()
+          ? { edited_summary: editedSummary.trim() }
+          : {}),
+      });
+
+      set((state) => {
+        const nextHistory = [
+          result.historyItem,
+          ...(state.compactionHistoryByConvId[convId] ?? [])
+            .filter((h) => h.id !== result.historyItem.id)
+            .map((h) => ({ ...h, isActive: false })),
+        ];
+        const nextSnoozed = { ...state.sessionSnoozedVersionByConvId };
+        delete nextSnoozed[convId];
+        return {
+          confirmingCompaction: false,
+          confirmError: null,
+          previewModalOpen: false,
+          activePreview: null,
+          contextStatusByConvId: {
+            ...state.contextStatusByConvId,
+            [convId]: result.contextStatus,
+          },
+          compactionHistoryByConvId: {
+            ...state.compactionHistoryByConvId,
+            [convId]: nextHistory,
+          },
+          sessionSnoozedVersionByConvId: nextSnoozed,
+          conversations: state.conversations.map((c) =>
+            c.id === convId ? { ...c, version: result.conversationVersion } : c,
+          ),
+        };
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to apply compaction.';
+      set({ confirmingCompaction: false, confirmError: msg });
+      throw err;
+    }
+  },
+
+  cancelCompactionPreview: () => {
+    const preview = get().activePreview;
+    set({
+      previewModalOpen: false,
+      activePreview: null,
+      previewError: null,
+      confirmError: null,
+    });
+    if (preview?.compactionId) {
+      void cancelConversationCompactionPreview(
+        preview.conversationId,
+        preview.compactionId,
+      ).catch(() => undefined);
+    }
+  },
+
+  dismissSmartRecommendation: async (id) => {
+    if (!id) return;
+    const currentStatus = get().contextStatusByConvId[id];
+    const updated = await dismissSmartCompactionRecommendation(
+      id,
+      currentStatus?.conversationVersion,
+    );
+    set((state) => ({
+      contextStatusByConvId: { ...state.contextStatusByConvId, [id]: updated },
+    }));
+  },
+
+  snoozeSmartRecommendation: (id) => {
+    const ver =
+      get().contextStatusByConvId[id]?.conversationVersion ??
+      get().conversations.find((c) => c.id === id)?.version ??
+      1;
+    set((state) => ({
+      sessionSnoozedVersionByConvId: {
+        ...state.sessionSnoozedVersionByConvId,
+        [id]: ver,
+      },
+    }));
+  },
+
+  updateActiveSummary: async (id, summaryText) => {
+    set({ updatingSummary: true });
+    try {
+      const currentVersion = get().contextStatusByConvId[id]?.conversationVersion;
+      const updated = await updateActiveCompactionSummary(
+        id,
+        summaryText,
+        currentVersion,
+      );
+      set((state) => ({
+        updatingSummary: false,
+        contextStatusByConvId: { ...state.contextStatusByConvId, [id]: updated },
+      }));
+      void get().loadCompactionHistory(id);
+    } catch (err) {
+      set({ updatingSummary: false });
+      throw err;
+    }
+  },
+
+  restoreCompaction: async (id, compactionId) => {
+    set({ restoringCompactionId: compactionId });
+    try {
+      const result = await restoreCompactionVersion(id, compactionId);
+      set((state) => ({
+        restoringCompactionId: null,
+        contextStatusByConvId: {
+          ...state.contextStatusByConvId,
+          [id]: result.contextStatus,
+        },
+        compactionHistoryByConvId: {
+          ...state.compactionHistoryByConvId,
+          [id]: (state.compactionHistoryByConvId[id] ?? []).map((item) => ({
+            ...item,
+            isActive: item.id === result.compactionId,
+          })),
+        },
+        conversations: state.conversations.map((c) =>
+          c.id === id ? { ...c, version: result.conversationVersion } : c,
+        ),
+      }));
+    } catch (err) {
+      set({ restoringCompactionId: null });
+      throw err;
+    }
+  },
+
   setActiveConversation: (id) => {
-    set({ activeConversationId: id });
+    set({
+      activeConversationId: id,
+      previewModalOpen: false,
+      activePreview: null,
+      previewError: null,
+      confirmError: null,
+    });
     void get().loadConversationDetail(id);
+    void get().loadContextStatus(id);
   },
 
   setDraftPrompt: (prompt) => set({ draftPrompt: prompt }),
@@ -343,9 +660,16 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
     useWorkspaceStore.getState().setSectionModel('assistant', updated.model);
     set((state) => ({
       conversations: state.conversations.map((c) =>
-        c.id === id ? { ...c, model: updated.model as AIModelId } : c,
+        c.id === id
+          ? {
+              ...c,
+              model: updated.model as AIModelId,
+              version: updated.version ?? c.version,
+            }
+          : c,
       ),
     }));
+    void get().loadContextStatus(id, updated.model);
   },
 
   setMessageFeedback: (convId, msgId, feedback) =>
@@ -396,6 +720,8 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
         targetIdx,
         msgId,
       );
+    } else {
+      void get().loadContextStatus(convId);
     }
   },
 
@@ -414,6 +740,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
         };
       }),
     }));
+    void get().loadContextStatus(convId);
   },
 
   stopStreaming: () => {
@@ -515,10 +842,18 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
         );
       }
 
+      const rawContextStatus =
+        updatedApiConversation.context_status ?? doneResponse.context_status ?? null;
       set((state) => ({
         conversations: replaceConversation(state.conversations, updatedConversation),
         isStreaming: false,
         streamAbortController: null,
+        contextStatusByConvId: rawContextStatus
+          ? {
+              ...state.contextStatusByConvId,
+              [conversationId]: mapConversationContextStatus(rawContextStatus),
+            }
+          : state.contextStatusByConvId,
       }));
 
       // Honor Settings -> Autonomous Memory Extraction when user shares personal facts/preferences
@@ -796,10 +1131,18 @@ async function streamRegenerateIntoStore(
       );
     }
 
+    const rawContextStatus =
+      updatedApiConversation.context_status ?? doneResponse.context_status ?? null;
     set((state) => ({
       conversations: replaceConversation(state.conversations, updatedConversation),
       isStreaming: false,
       streamAbortController: null,
+      contextStatusByConvId: rawContextStatus
+        ? {
+            ...state.contextStatusByConvId,
+            [conversation.id]: mapConversationContextStatus(rawContextStatus),
+          }
+        : state.contextStatusByConvId,
     }));
   } catch (error) {
     set((state) => ({

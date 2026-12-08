@@ -17,6 +17,7 @@ from kairo_api.schemas import (
     ChunkStrategy,
     CollectionCreate,
     CollectionResponse,
+    ConversationContextStatusResponse,
     ConversationCreate,
     ConversationResponse,
     ConversationUpdate,
@@ -34,6 +35,7 @@ from kairo_api.schemas import (
 )
 from kairo_api.services import (
     CollectionService,
+    ContextCompactionService,
     ConversationService,
     NotificationService,
     ProviderService,
@@ -97,6 +99,7 @@ def _message_response(msg: Message) -> MessageResponse:
 def _conversation_response(
     conversation: Conversation,
     messages: Sequence[Message] | None = None,
+    context_status: ConversationContextStatusResponse | None = None,
 ) -> ConversationResponse:
     message_responses = [_message_response(msg) for msg in (messages or [])]
     preview = message_responses[-1].content[:100] if message_responses else ""
@@ -107,8 +110,10 @@ def _conversation_response(
         preview=preview,
         model=conversation.model,
         pinned=conversation.pinned,
+        version=int(getattr(conversation, "version", 1) or 1),
         updated_at=conversation.updated_at,
         messages=message_responses,
+        context_status=context_status,
     )
 
 
@@ -176,11 +181,17 @@ def create_conversation(
 @core_router.get("/conversations/{conversation_id}", response_model=ConversationResponse)
 def get_conversation(
     conversation_id: str,
+    user: CurrentUser,
+    db: DbSession,
     service: ConversationDependency,
 ) -> ConversationResponse:
     conversation = service.get(conversation_id)
     messages = service.get_messages(conversation_id)
-    return _conversation_response(conversation, messages)
+    ctx_status = ContextCompactionService(db=db, user=user).evaluate_status(
+        conversation.id,
+        warm_catalog=False,
+    )
+    return _conversation_response(conversation, messages, context_status=ctx_status)
 
 
 @core_router.patch("/conversations/{conversation_id}", response_model=ConversationResponse)

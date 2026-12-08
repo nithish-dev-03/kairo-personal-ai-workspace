@@ -97,7 +97,10 @@ function formatTimestamp(iso?: string | null): string {
 export function SettingsPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const tabParam = searchParams.get('tab') as SettingsSection | null;
+  const rawTabParam = searchParams.get('tab');
+  const tabParam = (
+    rawTabParam === 'context-management' ? 'ai-preferences' : rawTabParam
+  ) as SettingsSection | null;
   const [activeSection, setActiveSection] = useState<SettingsSection>(
     tabParam && SECTIONS.some((s) => s.id === tabParam) ? tabParam : 'profile',
   );
@@ -143,6 +146,21 @@ export function SettingsPage() {
   const clearNotifications = useWorkspaceStore((s) => s.clearNotifications);
   const sidebarCollapsed = useWorkspaceStore((s) => s.sidebarCollapsed);
   const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
+  const contextSettings = useWorkspaceStore((s) => s.contextSettings);
+  const contextSettingsLoaded = useWorkspaceStore((s) => s.contextSettingsLoaded);
+  const loadContextSettings = useWorkspaceStore((s) => s.loadContextSettings);
+  const saveContextSettings = useWorkspaceStore((s) => s.saveContextSettings);
+
+  // Context Management form state
+  const [ctxManualMin, setCtxManualMin] = useState(contextSettings.manualMinPct);
+  const [ctxSmartThreshold, setCtxSmartThreshold] = useState(
+    contextSettings.smartThresholdPct,
+  );
+  const [ctxTargetUsage, setCtxTargetUsage] = useState(contextSettings.targetUsagePct);
+  const [ctxSmartEnabled, setCtxSmartEnabled] = useState(
+    contextSettings.smartRecommendationsEnabled,
+  );
+  const [savingContextSettings, setSavingContextSettings] = useState(false);
 
   // Voice & TTS preview
   const [voiceLanguageFilter, setVoiceLanguageFilter] = useState('en-US');
@@ -151,6 +169,7 @@ export function SettingsPage() {
   const [voicePreviewPlaying, setVoicePreviewPlaying] = useState(false);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewUrlRef = useRef<string | null>(null);
+  const autoVoicesAttemptedRef = useRef(false);
 
   // Profile form state (synced when hydrated user arrives)
   const [nameDraft, setNameDraft] = useState(user.name);
@@ -180,12 +199,67 @@ export function SettingsPage() {
   }, [loadProviderSettings]);
 
   useEffect(() => {
+    if (activeSection === 'ai-preferences' && !contextSettingsLoaded) {
+      void loadContextSettings();
+    }
+  }, [activeSection, contextSettingsLoaded, loadContextSettings]);
+
+  useEffect(() => {
+    setCtxManualMin(contextSettings.manualMinPct);
+    setCtxSmartThreshold(contextSettings.smartThresholdPct);
+    setCtxTargetUsage(contextSettings.targetUsagePct);
+    setCtxSmartEnabled(contextSettings.smartRecommendationsEnabled);
+  }, [contextSettings]);
+
+  const ctxValidationError = (() => {
+    if (!Number.isInteger(ctxManualMin) || ctxManualMin < 1 || ctxManualMin > 30) {
+      return 'Manual compaction minimum must be between 1% and 30%.';
+    }
+    if (
+      !Number.isInteger(ctxSmartThreshold) ||
+      ctxSmartThreshold < 50 ||
+      ctxSmartThreshold > 95
+    ) {
+      return 'Smart compaction threshold must be between 50% and 95%.';
+    }
+    if (!Number.isInteger(ctxTargetUsage) || ctxTargetUsage < 30 || ctxTargetUsage > 80) {
+      return 'Target context usage after compaction must be between 30% and 80%.';
+    }
+    if (ctxTargetUsage > ctxSmartThreshold - 10) {
+      return `Target usage (${ctxTargetUsage}%) must be at least 10 percentage points below smart threshold (${ctxSmartThreshold}%).`;
+    }
+    return null;
+  })();
+
+  async function handleSaveContextSettings() {
+    if (ctxValidationError) return;
+    setSavingContextSettings(true);
+    try {
+      await saveContextSettings({
+        manualMinPct: ctxManualMin,
+        smartThresholdPct: ctxSmartThreshold,
+        targetUsagePct: ctxTargetUsage,
+        smartRecommendationsEnabled: ctxSmartEnabled,
+      });
+      toast.success('Context Management settings saved');
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : 'Unable to save Context Management settings',
+      );
+    } finally {
+      setSavingContextSettings(false);
+    }
+  }
+
+  useEffect(() => {
     if (
       activeSection === 'ai-preferences' &&
+      !autoVoicesAttemptedRef.current &&
       !voicesLoaded &&
       !voicesLoading &&
       (provider.status === 'connected' || availableModels.length > 0)
     ) {
+      autoVoicesAttemptedRef.current = true;
       void loadAvailableVoices({ languageCode: voiceLanguageFilter });
     }
   }, [
@@ -348,11 +422,11 @@ export function SettingsPage() {
         description="Manage profile details, AI providers, memory retention, security, notifications, and workspace preferences."
       />
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[240px_minmax(0,1fr)] items-start">
         {/* Left Settings Navigation */}
         <nav
           aria-label="Settings sections"
-          className="lg:col-span-3 flex flex-row lg:flex-col gap-1 overflow-x-auto rounded-xl border border-border-subtle bg-sidebar p-2"
+          className="min-w-0 flex flex-row lg:flex-col lg:sticky lg:top-4 gap-1 overflow-x-auto rounded-xl border border-border-subtle bg-sidebar p-2"
         >
           {SECTIONS.map((sec) => {
             const Icon = sec.icon;
@@ -363,7 +437,7 @@ export function SettingsPage() {
                 type="button"
                 onClick={() => selectSection(sec.id)}
                 className={cn(
-                  'flex items-center justify-between gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-[13px] transition-colors text-left',
+                  'flex min-h-[40px] shrink-0 items-center justify-between gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-[13px] transition-colors text-left',
                   active
                     ? 'bg-primary-muted text-primary font-medium'
                     : 'text-secondary-foreground hover:bg-surface-hover hover:text-foreground',
@@ -396,10 +470,10 @@ export function SettingsPage() {
         </nav>
 
         {/* Right Settings Panel */}
-        <div className="min-w-0 lg:col-span-9 space-y-6">
+        <div className="min-w-0 w-full space-y-6">
           {/* 1. PROFILE */}
           {activeSection === 'profile' && (
-            <Card className="bg-sidebar p-6 space-y-5">
+            <Card className="bg-sidebar p-4 sm:p-6 space-y-5 min-w-0">
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border-subtle pb-4">
                 <div className="flex items-center gap-3.5">
                   <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary/20 border border-primary/40 text-sm font-semibold text-primary">
@@ -484,7 +558,7 @@ export function SettingsPage() {
           {/* 2. AI PROVIDERS & EXTERNAL CONNECTORS */}
           {activeSection === 'providers' && (
             <div className="space-y-5">
-              <Card className="bg-sidebar p-6 space-y-5">
+              <Card className="bg-sidebar p-4 sm:p-6 space-y-5 min-w-0">
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border-subtle pb-4">
                   <div>
                     <div className="flex items-center gap-2">
@@ -656,14 +730,14 @@ export function SettingsPage() {
 
           {/* 3. AI PREFERENCES */}
           {activeSection === 'ai-preferences' && (
-            <Card className="bg-sidebar p-6 space-y-5">
+            <Card className="bg-sidebar p-4 sm:p-6 space-y-5 min-w-0 overflow-hidden">
               <div>
                 <h2 className="text-lg font-medium text-foreground">AI Preferences</h2>
                 <p className="text-xs text-secondary-foreground">
                   Choose default reasoning models, per-section overrides, voice output, and citation behavior.
                 </p>
               </div>
-              <div className="space-y-1.5 max-w-md">
+              <div className="space-y-1.5 w-full max-w-md min-w-0">
                 <Label htmlFor="pref-model">Default Workspace Model</Label>
                 {availableModels.length === 0 ? (
                   <p className="rounded-lg border border-border-subtle bg-surface px-3 py-2 text-xs text-secondary-foreground">
@@ -683,7 +757,7 @@ export function SettingsPage() {
                         );
                       }
                     }}
-                    className="h-9 w-full rounded-lg border border-border bg-surface px-3 text-[13px] text-foreground focus:border-primary focus:outline-none"
+                    className="h-9 min-w-0 w-full max-w-full rounded-lg border border-border bg-surface px-3 text-[13px] text-foreground focus:border-primary focus:outline-none"
                   >
                     {availableModels.map((m) => (
                       <option key={m.id} value={m.id}>
@@ -745,7 +819,7 @@ export function SettingsPage() {
                             ? chatModels
                             : availableModels;
                       return (
-                        <div key={sec.id} className="space-y-1">
+                        <div key={sec.id} className="min-w-0 space-y-1">
                           <Label htmlFor={`sec-model-${sec.id}`}>{sec.label}</Label>
                           <select
                             id={`sec-model-${sec.id}`}
@@ -754,7 +828,7 @@ export function SettingsPage() {
                               setSectionModel(sec.id, e.target.value);
                               toast.success(`Updated ${sec.label} model`);
                             }}
-                            className="h-9 w-full rounded-lg border border-border bg-surface px-3 text-xs text-foreground focus:border-primary focus:outline-none"
+                            className="h-9 min-w-0 w-full max-w-full rounded-lg border border-border bg-surface px-3 text-xs text-foreground focus:border-primary focus:outline-none"
                           >
                             {options.map((m) => (
                               <option key={m.id} value={m.id}>
@@ -800,7 +874,7 @@ export function SettingsPage() {
                   </div>
 
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
-                    <div className="sm:col-span-4">
+                    <div className="min-w-0 sm:col-span-4">
                       <select
                         aria-label="TTS voice language filter"
                         value={voiceLanguageFilter}
@@ -813,7 +887,7 @@ export function SettingsPage() {
                             force: true,
                           });
                         }}
-                        className="h-9 w-full rounded-lg border border-border bg-surface px-3 text-xs text-foreground focus:border-primary focus:outline-none"
+                        className="h-9 min-w-0 w-full max-w-full rounded-lg border border-border bg-surface px-3 text-xs text-foreground focus:border-primary focus:outline-none"
                       >
                         <option value="">All Languages</option>
                         <option value="en-US">English (US)</option>
@@ -825,7 +899,7 @@ export function SettingsPage() {
                         <option value="ja-JP">Japanese (JP)</option>
                       </select>
                     </div>
-                    <div className="sm:col-span-5">
+                    <div className="min-w-0 sm:col-span-5">
                       <Input
                         aria-label="Filter TTS voices"
                         value={voiceSearchQuery}
@@ -840,10 +914,10 @@ export function SettingsPage() {
                           }
                         }}
                         placeholder="Filter voice name or style (e.g. warm, Kore)..."
-                        className="h-9 text-xs"
+                        className="h-9 min-w-0 w-full text-xs"
                       />
                     </div>
-                    <div className="sm:col-span-3">
+                    <div className="min-w-0 sm:col-span-3">
                       <Button
                         type="button"
                         variant="secondary"
@@ -863,7 +937,7 @@ export function SettingsPage() {
                     </div>
                   </div>
 
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
                     <select
                       id="tts-voice-select"
                       aria-label="TTS voice"
@@ -872,7 +946,7 @@ export function SettingsPage() {
                         setTtsVoice(e.target.value);
                         toast.success(`Selected TTS voice "${e.target.value}"`);
                       }}
-                      className="h-9 flex-1 rounded-lg border border-border bg-surface px-3 text-xs text-foreground focus:border-primary focus:outline-none"
+                      className="h-9 min-w-0 w-full max-w-full sm:flex-1 rounded-lg border border-border bg-surface px-3 text-xs text-foreground focus:border-primary focus:outline-none"
                     >
                       {availableVoices.length === 0 && (
                         <option value={ttsVoice || 'kore'}>
@@ -932,8 +1006,8 @@ export function SettingsPage() {
                 </div>
               )}
 
-              <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface p-4">
-                <div>
+              <div className="flex items-center justify-between gap-4 rounded-lg border border-border-subtle bg-surface p-4">
+                <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-foreground">
                     Inline Source Citations
                   </p>
@@ -949,12 +1023,135 @@ export function SettingsPage() {
                   }
                 />
               </div>
+
+              {/* Context Management Settings */}
+              <div
+                id="context-management"
+                className="space-y-4 border-t border-border-subtle pt-5"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-medium text-foreground">
+                      Context Management
+                    </h3>
+                    <p className="text-xs text-secondary-foreground">
+                      Control manual compaction eligibility, smart compaction recommendation thresholds, and target context usage. Original conversation messages are never deleted.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setCtxManualMin(5);
+                      setCtxSmartThreshold(85);
+                      setCtxTargetUsage(65);
+                      setCtxSmartEnabled(true);
+                    }}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Reset Defaults</span>
+                  </Button>
+                </div>
+
+                <div className="flex items-center justify-between gap-4 rounded-lg border border-border-subtle bg-surface p-4">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-foreground">
+                      Smart Compaction Recommendations
+                    </p>
+                    <p className="text-xs text-secondary-foreground">
+                      Notify when projected context usage reaches your threshold (always asks for confirmation before compacting; never affects manual Compact now).
+                    </p>
+                  </div>
+                  <Switch
+                    aria-label="Smart Compaction Recommendations"
+                    checked={ctxSmartEnabled}
+                    onCheckedChange={setCtxSmartEnabled}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                  <div className="min-w-0 space-y-1.5 rounded-lg border border-border-subtle bg-surface p-3.5">
+                    <Label htmlFor="ctx-manual-min">
+                      Manual Compaction Minimum (%)
+                    </Label>
+                    <Input
+                      id="ctx-manual-min"
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={Number.isNaN(ctxManualMin) ? '' : ctxManualMin}
+                      onChange={(e) => setCtxManualMin(Number(e.target.value))}
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      1% – 30% (default 5%). Minimum usage to enable Compact now.
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5 rounded-lg border border-border-subtle bg-surface p-3.5">
+                    <Label htmlFor="ctx-smart-threshold">
+                      Smart Compaction Threshold (%)
+                    </Label>
+                    <Input
+                      id="ctx-smart-threshold"
+                      type="number"
+                      min={50}
+                      max={95}
+                      value={Number.isNaN(ctxSmartThreshold) ? '' : ctxSmartThreshold}
+                      onChange={(e) => setCtxSmartThreshold(Number(e.target.value))}
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      50% – 95% (default 85%). Preserved even when smart alerts are off.
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5 rounded-lg border border-border-subtle bg-surface p-3.5">
+                    <Label htmlFor="ctx-target-usage">
+                      Target Context Usage (%)
+                    </Label>
+                    <Input
+                      id="ctx-target-usage"
+                      type="number"
+                      min={30}
+                      max={80}
+                      value={Number.isNaN(ctxTargetUsage) ? '' : ctxTargetUsage}
+                      onChange={(e) => setCtxTargetUsage(Number(e.target.value))}
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      30% – 80% (default 65%). Must be ≥ 10 points below threshold.
+                    </p>
+                  </div>
+                </div>
+
+                {ctxValidationError && (
+                  <div
+                    role="alert"
+                    className="flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                  >
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>{ctxValidationError}</span>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={Boolean(ctxValidationError)}
+                    loading={savingContextSettings}
+                    loadingText="Saving..."
+                    onClick={() => void handleSaveContextSettings()}
+                  >
+                    Save Context Settings
+                  </Button>
+                </div>
+              </div>
             </Card>
           )}
 
           {/* 4. MEMORY SETTINGS */}
           {activeSection === 'memory' && (
-            <Card className="bg-sidebar p-6 space-y-4">
+            <Card className="bg-sidebar p-4 sm:p-6 space-y-4 min-w-0">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-lg font-medium text-foreground">Memory Settings</h2>
@@ -991,8 +1188,8 @@ export function SettingsPage() {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface p-4">
-                <div>
+              <div className="flex items-center justify-between gap-4 rounded-lg border border-border-subtle bg-surface p-4">
+                <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-foreground">
                     Autonomous Memory Extraction
                   </p>
@@ -1064,7 +1261,7 @@ export function SettingsPage() {
 
           {/* 5. SECURITY */}
           {activeSection === 'security' && (
-            <Card className="bg-sidebar p-6 space-y-5">
+            <Card className="bg-sidebar p-4 sm:p-6 space-y-5 min-w-0">
               <div>
                 <h2 className="text-lg font-medium text-foreground">Security & Credentials</h2>
                 <p className="text-xs text-secondary-foreground">
@@ -1183,7 +1380,7 @@ export function SettingsPage() {
 
           {/* 6. NOTIFICATIONS */}
           {activeSection === 'notifications' && (
-            <Card className="bg-sidebar p-6 space-y-4">
+            <Card className="bg-sidebar p-4 sm:p-6 space-y-4 min-w-0">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-lg font-medium text-foreground">
@@ -1260,9 +1457,9 @@ export function SettingsPage() {
               ].map((item) => (
                 <div
                   key={item.key}
-                  className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface p-4"
+                  className="flex items-center justify-between gap-4 rounded-lg border border-border-subtle bg-surface p-4"
                 >
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-foreground">{item.title}</p>
                     <p className="text-xs text-secondary-foreground">{item.desc}</p>
                   </div>
@@ -1278,7 +1475,7 @@ export function SettingsPage() {
 
           {/* 7. APPEARANCE */}
           {activeSection === 'appearance' && (
-            <Card className="bg-sidebar p-6 space-y-5">
+            <Card className="bg-sidebar p-4 sm:p-6 space-y-5 min-w-0">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-lg font-medium text-foreground">
@@ -1314,7 +1511,7 @@ export function SettingsPage() {
                       'Custom Theme'}
                   </Badge>
                 </div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
                   {THEME_COLOR_PRESETS.map((preset) => {
                     const active = preferences.themeColors.presetId === preset.id;
                     return (
@@ -1410,8 +1607,8 @@ export function SettingsPage() {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface p-4">
-                <div>
+              <div className="flex items-center justify-between gap-4 rounded-lg border border-border-subtle bg-surface p-4">
+                <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-foreground">Compact Density</p>
                   <p className="text-xs text-secondary-foreground">
                     Tighter spacing and compact typography across panels and lists (persisted).
@@ -1424,8 +1621,8 @@ export function SettingsPage() {
                 />
               </div>
 
-              <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface p-4">
-                <div>
+              <div className="flex items-center justify-between gap-4 rounded-lg border border-border-subtle bg-surface p-4">
+                <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-foreground">
                     Reduce UI Motion
                   </p>
@@ -1442,8 +1639,8 @@ export function SettingsPage() {
                 />
               </div>
 
-              <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface p-4">
-                <div>
+              <div className="flex items-center justify-between gap-4 rounded-lg border border-border-subtle bg-surface p-4">
+                <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-foreground">
                     Compact Left Navigation Rail
                   </p>

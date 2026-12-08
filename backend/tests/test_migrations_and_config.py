@@ -62,6 +62,8 @@ def test_alembic_upgrade_and_downgrade(tmp_path: Path) -> None:
         "mcp_credentials",
         "mcp_discovered_tools",
         "mcp_activity_logs",
+        "context_management_settings",
+        "conversation_compactions",
     }.issubset(tables)
 
     command.downgrade(cfg, "base")

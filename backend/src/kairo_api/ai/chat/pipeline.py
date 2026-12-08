@@ -34,13 +34,21 @@ class ChatPipeline:
         query: str,
         history: list[dict[str, str]],
         tools: list[WorkspaceToolSpec] | None = None,
+        historical_summary: str | None = None,
+        max_context_chars: int | None = None,
     ) -> tuple[list[dict[str, str]], RetrievedContext]:
         retrieved = (
             self.retriever.retrieve(query=query, history=history)
             if self.retriever is not None
             else RetrievedContext()
         )
-        messages = build_chat_messages(history=history, retrieved=retrieved, tools=tools)
+        messages = build_chat_messages(
+            history=history,
+            retrieved=retrieved,
+            tools=tools,
+            historical_summary=historical_summary,
+            max_context_chars=max_context_chars,
+        )
         return messages, retrieved
 
     def run(
@@ -55,8 +63,16 @@ class ChatPipeline:
         force_web_search: bool = False,
         fallback_enabled: bool = True,
         search_service: SearchService | None = None,
+        historical_summary: str | None = None,
+        max_context_chars: int | None = None,
     ) -> tuple[GeneratedMessage, RetrievedContext]:
-        messages, retrieved = self.prepare(query=query, history=history, tools=tools)
+        messages, retrieved = self.prepare(
+            query=query,
+            history=history,
+            tools=tools,
+            historical_summary=historical_summary,
+            max_context_chars=max_context_chars,
+        )
         generated = self.provider.generate(
             model=model,
             messages=messages,
@@ -81,8 +97,16 @@ class ChatPipeline:
         force_web_search: bool = False,
         fallback_enabled: bool = True,
         search_service: SearchService | None = None,
+        historical_summary: str | None = None,
+        max_context_chars: int | None = None,
     ) -> tuple[Iterator[StreamChunk], RetrievedContext]:
-        messages, retrieved = self.prepare(query=query, history=history, tools=tools)
+        messages, retrieved = self.prepare(
+            query=query,
+            history=history,
+            tools=tools,
+            historical_summary=historical_summary,
+            max_context_chars=max_context_chars,
+        )
         return (
             self.provider.stream(
                 model=model,

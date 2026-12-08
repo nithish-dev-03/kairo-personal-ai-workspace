@@ -1,6 +1,10 @@
 from kairo_api.services.auth_service import AuthService
 from kairo_api.services.chat_service import ChatService
 from kairo_api.services.collection_service import CollectionService
+from kairo_api.services.context_service import (
+    ContextCompactionService,
+    ContextSettingsService,
+)
 from kairo_api.services.conversation_service import ConversationService
 from kairo_api.services.memory_service import MemoryService
 from kairo_api.services.notification_service import NotificationService
@@ -13,6 +17,8 @@ __all__ = [
     "AuthService",
     "ChatService",
     "CollectionService",
+    "ContextCompactionService",
+    "ContextSettingsService",
     "ConversationService",
     "MemoryService",
     "NotificationService",

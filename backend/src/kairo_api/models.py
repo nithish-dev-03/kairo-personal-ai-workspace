@@ -7,7 +7,9 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -175,6 +177,11 @@ class Conversation(WorkspaceScoped):
     title: Mapped[str] = mapped_column(String(200))
     model: Mapped[str] = mapped_column(String(120), default="")
     pinned: Mapped[bool] = mapped_column(Boolean, default=False)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    active_compaction_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    recommendation_dismissed_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    recommendation_dismissed_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    last_provider_input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
 
@@ -401,6 +408,67 @@ class McpDiscoveredTool(WorkspaceScoped):
     annotations: Mapped[dict] = mapped_column(JSON, default=dict)
     discovered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+
+
+class ContextManagementSetting(WorkspaceScoped):
+    """Per-user persisted configuration for context thresholds and compaction."""
+
+    __tablename__ = "context_management_settings"
+    __table_args__ = (
+        UniqueConstraint("user_id", name="uq_context_management_settings_user"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    manual_min_pct: Mapped[int] = mapped_column(Integer, default=5)
+    smart_threshold_pct: Mapped[int] = mapped_column(Integer, default=85)
+    target_usage_pct: Mapped[int] = mapped_column(Integer, default=65)
+    smart_recommendations_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+
+
+class ConversationCompaction(WorkspaceScoped):
+    """Versioned conversation compaction previews, summaries, and audit history."""
+
+    __tablename__ = "conversation_compactions"
+    __table_args__ = (
+        Index("ix_compactions_conv_created", "conversation_id", "created_at"),
+        Index("ix_compactions_conv_active", "conversation_id", "is_active"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    conversation_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("conversations.id", ondelete="CASCADE"),
+        index=True,
+    )
+    compaction_type: Mapped[str] = mapped_column(String(32), default="MANUAL")
+    status: Mapped[str] = mapped_column(String(32), default="PREVIEWING", index=True)
+    summary_text: Mapped[str] = mapped_column(Text, default="")
+    edited_summary_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_user_edited: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False)
+    source_start_message_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    source_end_message_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    source_message_ids: Mapped[list[str]] = mapped_column(JSON, default=list)
+    compacted_turn_count: Mapped[int] = mapped_column(Integer, default=0)
+    compacted_message_count: Mapped[int] = mapped_column(Integer, default=0)
+    retained_message_count: Mapped[int] = mapped_column(Integer, default=0)
+    before_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    after_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    saved_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    before_usage_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    after_usage_pct: Mapped[float] = mapped_column(Float, default=0.0)
+    effective_input_budget: Mapped[int] = mapped_column(Integer, default=0)
+    model_used: Mapped[str] = mapped_column(String(120), default="")
+    provider_used: Mapped[str] = mapped_column(String(40), default="gemini")
+    target_usage_pct: Mapped[int] = mapped_column(Integer, default=65)
+    trigger_threshold_pct: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    conversation_version_before: Mapped[int] = mapped_column(Integer, default=1)
+    conversation_version_after: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    failure_reason_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class McpActivityLog(WorkspaceScoped):

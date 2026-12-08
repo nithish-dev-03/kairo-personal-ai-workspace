@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
 import { InlineLoader, LoadingSpinner } from '@/components/ui/loading';
 import { useAudioRecorder } from '@/hooks/useAudioRecorder';
 import { cn, formatCompactNumber } from '@/lib/utils';
@@ -33,6 +34,7 @@ import type {
   SupportedImageMime,
 } from '@/types';
 import { ChatMessageList } from './ChatMessageList';
+import { CompactionPreviewModal } from './CompactionPreviewModal';
 import { ContextInspectorPanel } from './ContextInspectorPanel';
 import { ConversationSidebar } from './ConversationSidebar';
 
@@ -96,6 +98,19 @@ export function AssistantPage() {
   const createConversation = useAssistantStore((s) => s.createConversation);
   const isLoading = useAssistantStore((s) => s.isLoading);
   const error = useAssistantStore((s) => s.error);
+  const contextStatusByConvId = useAssistantStore((s) => s.contextStatusByConvId);
+  const sessionSnoozedVersionByConvId = useAssistantStore(
+    (s) => s.sessionSnoozedVersionByConvId,
+  );
+  const openCompactionPreview = useAssistantStore((s) => s.openCompactionPreview);
+  const dismissSmartRecommendation = useAssistantStore(
+    (s) => s.dismissSmartRecommendation,
+  );
+  const snoozeSmartRecommendation = useAssistantStore(
+    (s) => s.snoozeSmartRecommendation,
+  );
+  const loadContextSettings = useWorkspaceStore((s) => s.loadContextSettings);
+  const contextSettingsLoaded = useWorkspaceStore((s) => s.contextSettingsLoaded);
   const availableModels = useWorkspaceStore((s) => s.availableModels);
   const citationChipsEnabled = useWorkspaceStore((s) => s.preferences.citationChipsEnabled);
   const assistantModel = useWorkspaceStore((s) => s.getSectionModel('assistant'));
@@ -121,6 +136,9 @@ export function AssistantPage() {
     if (!toolsLoaded && !toolsLoading) {
       void loadTools();
     }
+    if (!contextSettingsLoaded) {
+      void loadContextSettings();
+    }
   }, [
     initialize,
     loadProviderSettings,
@@ -129,6 +147,8 @@ export function AssistantPage() {
     loadTools,
     toolsLoaded,
     toolsLoading,
+    loadContextSettings,
+    contextSettingsLoaded,
   ]);
 
   const [showInspector, setShowInspector] = useState(true);
@@ -221,14 +241,48 @@ export function AssistantPage() {
 
   const activeConv =
     conversations.find((c) => c.id === activeId) ?? conversations[0];
+  const activeContextStatus = activeConv
+    ? contextStatusByConvId[activeConv.id]
+    : undefined;
+  const activeModelMeta = availableModels.find(
+    (m) => m.id === (activeConv?.model || assistantModel),
+  );
+  const parsedModelLimit = (() => {
+    if (activeModelMeta?.inputTokenLimit && activeModelMeta.inputTokenLimit > 0) {
+      return activeModelMeta.inputTokenLimit;
+    }
+    const raw = activeModelMeta?.contextWindow || '';
+    const kMatch = raw.match(/(\d+(?:\.\d+)?)\s*k/i);
+    if (kMatch?.[1]) return Math.round(Number(kMatch[1]) * 1000);
+    const mMatch = raw.match(/(\d+(?:\.\d+)?)\s*m/i);
+    if (mMatch?.[1]) return Math.round(Number(mMatch[1]) * 1_000_000);
+    return 32_768;
+  })();
+
+  const effectiveBudgetTokens =
+    activeContextStatus?.effectiveInputBudget ?? parsedModelLimit;
+  const displayedContextTokens =
+    activeContextStatus?.breakdown.totalProjectedTokens ?? activeConv?.tokenCount ?? 0;
 
   const tokenEstimate = Math.max(
     0,
     Math.round(draftPrompt.trim().length / 4)
   );
-  const contextUsedPct = activeConv
-    ? Math.min(100, Number(((activeConv.tokenCount / 128000) * 100).toFixed(1)))
-    : 0;
+  const contextUsedPct = activeContextStatus
+    ? activeContextStatus.usagePct
+    : activeConv
+      ? Math.min(
+          100,
+          Number(((displayedContextTokens / Math.max(1, effectiveBudgetTokens)) * 100).toFixed(1)),
+        )
+      : 0;
+
+  const showSmartRecommendation = Boolean(
+    activeConv &&
+      activeContextStatus?.smartRecommended &&
+      sessionSnoozedVersionByConvId[activeConv.id] !==
+        activeContextStatus.conversationVersion,
+  );
 
   function handleSend() {
     if (isStreaming) return;
@@ -369,9 +423,10 @@ export function AssistantPage() {
           <span className="font-mono text-[11px] text-muted-foreground whitespace-nowrap">
             Context:{' '}
             <span className="text-primary">
-              {formatCompactNumber(activeConv?.tokenCount ?? 0)}
+              {formatCompactNumber(displayedContextTokens)}
             </span>{' '}
-            / 128k
+            / {formatCompactNumber(effectiveBudgetTokens)}{' '}
+            {activeContextStatus?.measurementType === 'provider_reported' ? '' : '(est.)'}
           </span>
           <div className="hidden sm:block h-1.5 w-24 overflow-hidden rounded-full bg-surface-elevated">
             <div
@@ -519,6 +574,70 @@ export function AssistantPage() {
               )
             }
           />
+
+          {/* Smart Compaction Recommendation Bar (never compacts automatically) */}
+          {showSmartRecommendation && activeConv && activeContextStatus && (
+            <div
+              role="region"
+              aria-label="Smart compaction recommendation"
+              className={cn(
+                'mx-2.5 mb-2 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs sm:mx-3',
+                activeContextStatus.approachingHardLimit
+                  ? 'border-destructive/40 bg-destructive/10 text-foreground'
+                  : 'border-warning/40 bg-warning/10 text-foreground',
+              )}
+            >
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <p className="font-medium">
+                  {activeContextStatus.approachingHardLimit
+                    ? `Approaching model context limit (${contextUsedPct.toFixed(1)}% used)`
+                    : `Smart compaction recommended (${contextUsedPct.toFixed(1)}% used)`}
+                </p>
+                <p className="text-[11px] text-secondary-foreground">
+                  Your conversation is using {contextUsedPct.toFixed(1)}% of the available context window. Compact older conversation history to make room for future messages (original messages remain intact).
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={isStreaming}
+                  onClick={() =>
+                    void openCompactionPreview(
+                      activeConv.id,
+                      'SMART_RECOMMENDATION',
+                    )
+                  }
+                >
+                  Review &amp; Compact
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => snoozeSmartRecommendation(activeConv.id)}
+                >
+                  Later
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    void dismissSmartRecommendation(activeConv.id).catch((err) =>
+                      toast.error(
+                        err instanceof Error
+                          ? err.message
+                          : 'Unable to dismiss recommendation',
+                      ),
+                    )
+                  }
+                >
+                  Dismiss
+                </Button>
+              </div>
+            </div>
+          )}
 
           {/* Bottom Composer */}
           <footer className="shrink-0 border-t border-border-subtle bg-surface glass-control p-2.5 sm:p-3 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
@@ -702,6 +821,8 @@ export function AssistantPage() {
           />
         </DialogContent>
       </Dialog>
+
+      <CompactionPreviewModal />
     </div>
   );
 }
