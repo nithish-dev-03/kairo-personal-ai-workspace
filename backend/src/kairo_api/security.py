@@ -40,8 +40,13 @@ def generate_opaque_token() -> str:
     return secrets.token_urlsafe(48)
 
 
-def create_access_token(*, user_id: str, workspace_id: str) -> tuple[str, int]:
-    """Mint a signed short-lived JWT access token."""
+def create_access_token(
+    *,
+    user_id: str,
+    workspace_id: str,
+    auth_version: int = 1,
+) -> tuple[str, int]:
+    """Mint a signed short-lived JWT access token bound to current auth_version."""
     settings = get_settings()
     now = datetime.now(UTC)
     expires_delta = timedelta(minutes=settings.jwt_access_token_expire_minutes)
@@ -49,6 +54,7 @@ def create_access_token(*, user_id: str, workspace_id: str) -> tuple[str, int]:
     payload: dict[str, Any] = {
         "sub": user_id,
         "wid": workspace_id,
+        "av": auth_version,
         "type": "access",
         "iat": int(now.timestamp()),
         "exp": int(exp.timestamp()),

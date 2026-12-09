@@ -27,12 +27,7 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
-import {
-  DEFAULT_WORKSPACE_ROLE,
-  WORKSPACE_ROLES,
-  type AIModelId,
-  type WorkspaceRole,
-} from '@/types';
+import type { AIModelId } from '@/types';
 
 const STEPS = [
   { id: 'welcome', label: 'Welcome' },
@@ -56,9 +51,6 @@ export function OnboardingPage() {
 
   const [stepIndex, setStepIndex] = useState(0);
   const [name, setName] = useState(user.name);
-  const [role, setRole] = useState<WorkspaceRole>(
-    WORKSPACE_ROLES.includes(user.role) ? user.role : DEFAULT_WORKSPACE_ROLE,
-  );
   const [workspaceName, setWorkspaceName] = useState(user.workspaceName);
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [showKey, setShowKey] = useState(false);
@@ -87,7 +79,6 @@ export function OnboardingPage() {
       if (currentStep.id === 'profile') {
         await updateUserProfile({
           name: name.trim() || user.name,
-          role: role || DEFAULT_WORKSPACE_ROLE,
           workspaceName: workspaceName.trim() || user.workspaceName,
         });
       }
@@ -245,19 +236,16 @@ export function OnboardingPage() {
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="onb-role">Primary Role</Label>
-                    <select
+                    <Label htmlFor="onb-role">Workspace Role</Label>
+                    <Input
                       id="onb-role"
-                      value={role}
-                      onChange={(e) => setRole(e.target.value as WorkspaceRole)}
-                      className="h-9 w-full min-w-0 max-w-full rounded-lg border border-border bg-sidebar glass-control px-3 py-1.5 text-sm text-foreground transition-colors duration-150 focus-visible:outline-none focus-visible:border-primary"
-                    >
-                      {WORKSPACE_ROLES.map((roleOption) => (
-                        <option key={roleOption} value={roleOption}>
-                          {roleOption}
-                        </option>
-                      ))}
-                    </select>
+                      disabled
+                      readOnly
+                      value={user.workspaceRole || user.role}
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      Platform role: <span className="font-mono text-foreground">{user.platformRole}</span> (assigned by workspace &amp; platform RBAC).
+                    </p>
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="onb-ws">Workspace Title</Label>

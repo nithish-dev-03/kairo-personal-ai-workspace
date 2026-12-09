@@ -10,6 +10,11 @@ import { ForgotPasswordPage } from '@/features/auth/ForgotPasswordPage';
 import { LoginPage } from '@/features/auth/LoginPage';
 import { RegisterPage } from '@/features/auth/RegisterPage';
 import { ResetPasswordPage } from '@/features/auth/ResetPasswordPage';
+import { AdminLayout } from '@/features/admin/components/AdminLayout';
+import {
+  hasAnyPlatformPermission,
+  hasPlatformAdminAccess,
+} from '@/features/admin/utils/permissions';
 import { useAuthStore } from '@/store/useAuthStore';
 
 const DashboardPage = lazy(() =>
@@ -82,6 +87,51 @@ const OnboardingPage = lazy(() =>
     default: m.OnboardingPage,
   })),
 );
+const AdminOverviewPage = lazy(() =>
+  import('@/features/admin/pages/AdminOverviewPage').then((m) => ({
+    default: m.AdminOverviewPage,
+  })),
+);
+const AdminUsersPage = lazy(() =>
+  import('@/features/admin/pages/AdminUsersPage').then((m) => ({
+    default: m.AdminUsersPage,
+  })),
+);
+const AdminUserDetailsPage = lazy(() =>
+  import('@/features/admin/pages/AdminUserDetailsPage').then((m) => ({
+    default: m.AdminUserDetailsPage,
+  })),
+);
+const AdminRolesPage = lazy(() =>
+  import('@/features/admin/pages/AdminRolesPage').then((m) => ({
+    default: m.AdminRolesPage,
+  })),
+);
+const AdminRoleEditorPage = lazy(() =>
+  import('@/features/admin/pages/AdminRoleEditorPage').then((m) => ({
+    default: m.AdminRoleEditorPage,
+  })),
+);
+const AdminAccessControlPage = lazy(() =>
+  import('@/features/admin/pages/AdminAccessControlPage').then((m) => ({
+    default: m.AdminAccessControlPage,
+  })),
+);
+const AdminAuditLogsPage = lazy(() =>
+  import('@/features/admin/pages/AdminAuditLogsPage').then((m) => ({
+    default: m.AdminAuditLogsPage,
+  })),
+);
+const AdminAnalyticsPage = lazy(() =>
+  import('@/features/admin/pages/AdminAnalyticsPage').then((m) => ({
+    default: m.AdminAnalyticsPage,
+  })),
+);
+const AdminSettingsPage = lazy(() =>
+  import('@/features/admin/pages/AdminSettingsPage').then((m) => ({
+    default: m.AdminSettingsPage,
+  })),
+);
 
 function withRouteLoader(node: ReactNode, variant: PageLoaderVariant, label: string) {
   return (
@@ -119,6 +169,50 @@ export function PublicOnlyRoute() {
   }
 
   return <Outlet />;
+}
+
+export function AdminRoute() {
+  const status = useAuthStore((s) => s.status);
+  const user = useAuthStore((s) => s.user);
+  const location = useLocation();
+
+  if (status === 'initializing') {
+    return <FullScreenLoader />;
+  }
+
+  if (status !== 'authenticated') {
+    const redirect = encodeURIComponent(`${location.pathname}${location.search}`);
+    return <Navigate to={`/login?redirect=${redirect}`} replace />;
+  }
+
+  if (!hasPlatformAdminAccess(user)) {
+    return <Navigate to="/dashboard" replace />;
+  }
+
+  return <Outlet />;
+}
+
+function AdminPermissionGuard({
+  permissions,
+  children,
+}: {
+  permissions: readonly string[];
+  children: ReactNode;
+}) {
+  const user = useAuthStore((s) => s.user);
+  const owned = user?.permissions ?? [];
+  const allowed =
+    owned.length > 0
+      ? hasAnyPlatformPermission(user, permissions)
+      : user?.platform_role === 'OWNER' ||
+        (user?.platform_role === 'ADMIN' &&
+          !permissions.includes('audit.read') &&
+          !permissions.includes('platform.settings.manage'));
+
+  if (!allowed) {
+    return <Navigate to="/admin" replace />;
+  }
+  return <>{children}</>;
 }
 
 /**
@@ -198,6 +292,88 @@ export function AppRouter() {
           <Route
             path="/settings"
             element={withRouteLoader(<SettingsPage />, 'settings', 'Loading settings')}
+          />
+        </Route>
+      </Route>
+
+      {/* Platform Administration Routes (RBAC Protected) */}
+      <Route element={<AdminRoute />}>
+        <Route path="/admin" element={<AdminLayout />}>
+          <Route
+            index
+            element={withRouteLoader(<AdminOverviewPage />, 'dashboard', 'Loading admin overview')}
+          />
+          <Route
+            path="users"
+            element={
+              <AdminPermissionGuard permissions={['users.read']}>
+                {withRouteLoader(<AdminUsersPage />, 'list', 'Loading users')}
+              </AdminPermissionGuard>
+            }
+          />
+          <Route
+            path="users/:userId"
+            element={
+              <AdminPermissionGuard permissions={['users.read']}>
+                {withRouteLoader(<AdminUserDetailsPage />, 'detail', 'Loading user record')}
+              </AdminPermissionGuard>
+            }
+          />
+          <Route
+            path="roles"
+            element={
+              <AdminPermissionGuard permissions={['roles.read']}>
+                {withRouteLoader(<AdminRolesPage />, 'cards', 'Loading roles')}
+              </AdminPermissionGuard>
+            }
+          />
+          <Route
+            path="roles/new"
+            element={
+              <AdminPermissionGuard permissions={['roles.create']}>
+                {withRouteLoader(<AdminRoleEditorPage />, 'detail', 'Loading role editor')}
+              </AdminPermissionGuard>
+            }
+          />
+          <Route
+            path="roles/:roleId"
+            element={
+              <AdminPermissionGuard permissions={['roles.read']}>
+                {withRouteLoader(<AdminRoleEditorPage />, 'detail', 'Loading role details')}
+              </AdminPermissionGuard>
+            }
+          />
+          <Route
+            path="access"
+            element={
+              <AdminPermissionGuard permissions={['roles.read', 'permissions.read']}>
+                {withRouteLoader(<AdminAccessControlPage />, 'list', 'Loading access matrix')}
+              </AdminPermissionGuard>
+            }
+          />
+          <Route
+            path="audit-logs"
+            element={
+              <AdminPermissionGuard permissions={['audit.read']}>
+                {withRouteLoader(<AdminAuditLogsPage />, 'list', 'Loading audit logs')}
+              </AdminPermissionGuard>
+            }
+          />
+          <Route
+            path="analytics"
+            element={
+              <AdminPermissionGuard permissions={['analytics.read']}>
+                {withRouteLoader(<AdminAnalyticsPage />, 'analytics', 'Loading platform analytics')}
+              </AdminPermissionGuard>
+            }
+          />
+          <Route
+            path="settings"
+            element={
+              <AdminPermissionGuard permissions={['platform.settings.manage']}>
+                {withRouteLoader(<AdminSettingsPage />, 'settings', 'Loading platform settings')}
+              </AdminPermissionGuard>
+            }
           />
         </Route>
       </Route>

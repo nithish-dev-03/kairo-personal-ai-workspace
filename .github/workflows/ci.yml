@@ -82,7 +82,10 @@ jobs:
       - name: Lint
         run: uv run ruff check src tests
 
-      - name: Test
+      - name: Run RBAC & security regression suite
+        run: uv run pytest tests/test_auth.py tests/test_rbac_and_admin.py -q
+
+      - name: Run full backend test suite
         run: uv run pytest -q
 
       - name: Validate Alembic configuration and migration graph
@@ -95,6 +98,7 @@ jobs:
         run: |
           uv run alembic heads
           uv run alembic history
+          uv run pytest tests/test_migrations_and_config.py -q
 
       - name: Build backend Docker image
         working-directory: ${{ github.workspace }}

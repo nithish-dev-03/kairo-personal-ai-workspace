@@ -7,6 +7,7 @@ from kairo_api.auth import CurrentUser
 from kairo_api.config import get_settings
 from kairo_api.db import get_db
 from kairo_api.middleware import rate_limiter
+from kairo_api.routes.users import build_user_response
 from kairo_api.schemas import (
     AuthResponse,
     ForgotPasswordRequest,
@@ -55,7 +56,7 @@ def register(
         access_token=access_token,
         refresh_token=refresh_token,
         expires_in=expires_in,
-        user=UserResponse.model_validate(user),
+        user=build_user_response(service.db, user),
     )
 
 
@@ -74,7 +75,7 @@ def login(
         access_token=access_token,
         refresh_token=refresh_token,
         expires_in=expires_in,
-        user=UserResponse.model_validate(user),
+        user=build_user_response(service.db, user),
     )
 
 
@@ -90,7 +91,7 @@ def refresh_tokens(
         access_token=access_token,
         refresh_token=refresh_token,
         expires_in=expires_in,
-        user=UserResponse.model_validate(user),
+        user=build_user_response(service.db, user),
     )
 
 
@@ -108,8 +109,11 @@ def logout(
 
 
 @auth_router.get("/me", response_model=UserResponse)
-def get_authenticated_user(user: CurrentUser) -> UserResponse:
-    return UserResponse.model_validate(user)
+def get_authenticated_user(
+    user: CurrentUser,
+    db: DbSession,
+) -> UserResponse:
+    return build_user_response(db, user)
 
 
 @auth_router.post("/forgot-password", response_model=ForgotPasswordResponse)

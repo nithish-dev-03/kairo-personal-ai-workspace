@@ -4,6 +4,7 @@ import {
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
+  ShieldCheck,
   Sparkles,
   UserCheck,
 } from 'lucide-react';
@@ -15,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { hasPlatformAdminAccess } from '@/features/admin/utils/permissions';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
@@ -71,7 +73,9 @@ function SidebarLink({ item, collapsed, hasUnreadNotifications }: SidebarLinkPro
  */
 export function AppSidebar() {
   const navigate = useNavigate();
+  const authUser = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
+  const showAdminEntry = hasPlatformAdminAccess(authUser);
   const collapsed = useWorkspaceStore((s) => s.sidebarCollapsed);
   const toggleSidebar = useWorkspaceStore((s) => s.toggleSidebar);
   const user = useWorkspaceStore((s) => s.user);
@@ -151,6 +155,12 @@ export function AppSidebar() {
       {/* Bottom Utilities & Profile */}
       <div className="flex flex-col border-t border-border">
         <nav className="flex flex-col gap-1 px-2 pt-2">
+          {showAdminEntry && (
+            <SidebarLink
+              item={{ label: 'Admin Panel', to: '/admin', icon: ShieldCheck }}
+              collapsed={collapsed}
+            />
+          )}
           {SECONDARY_NAV_ITEMS.map((item) => (
             <SidebarLink
               key={item.to}

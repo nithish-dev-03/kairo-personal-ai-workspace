@@ -8,7 +8,6 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
-    Enum as SAEnum,
     Float,
     ForeignKey,
     Index,
@@ -17,11 +16,25 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy import (
+    Enum as SAEnum,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from kairo_api.db import Base
 
 DEFAULT_EMBEDDING_DIMENSIONS = 768
+
+
+class PlatformRole(StrEnum):
+    OWNER = "OWNER"
+    ADMIN = "ADMIN"
+    USER = "USER"
+
+
+class PermissionScope(StrEnum):
+    PLATFORM = "PLATFORM"
+    WORKSPACE = "WORKSPACE"
 
 
 class WorkspaceRole(StrEnum):
@@ -75,11 +88,28 @@ class User(Base):
         default=WorkspaceRole.MEMBER,
         server_default=WorkspaceRole.MEMBER.value,
     )
+    platform_role: Mapped[PlatformRole] = mapped_column(
+        SAEnum(
+            PlatformRole,
+            name="platform_role",
+            values_callable=lambda enum_cls: [member.value for member in enum_cls],
+            native_enum=False,
+            create_constraint=False,
+            validate_strings=True,
+            length=40,
+        ),
+        default=PlatformRole.USER,
+        server_default=PlatformRole.USER.value,
+    )
+    auth_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     workspace_id: Mapped[str] = mapped_column(String(36), index=True)
     workspace_name: Mapped[str] = mapped_column(String(200), default="Personal Workspace")
     workspace_slug: Mapped[str] = mapped_column(String(100), default="personal-space")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    suspended_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    suspended_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -507,3 +537,172 @@ class McpActivityLog(WorkspaceScoped):
     summary: Mapped[str] = mapped_column(String(300), default="")
     duration_ms: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class Role(Base):
+    """Platform or workspace RBAC role (system or custom)."""
+
+    __tablename__ = "roles"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    name: Mapped[str] = mapped_column(String(100))
+    slug: Mapped[str] = mapped_column(String(100), unique=True, index=True)
+    description: Mapped[str] = mapped_column(Text, default="")
+    scope: Mapped[PermissionScope] = mapped_column(
+        SAEnum(
+            PermissionScope,
+            name="permission_scope",
+            values_callable=lambda enum_cls: [member.value for member in enum_cls],
+            native_enum=False,
+            create_constraint=False,
+            validate_strings=True,
+            length=20,
+        ),
+        index=True,
+    )
+    workspace_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    is_system: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+
+
+class Permission(Base):
+    """Granular scoped permission assignable to roles within the matching scope."""
+
+    __tablename__ = "permissions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    name: Mapped[str] = mapped_column(String(120))
+    slug: Mapped[str] = mapped_column(String(120), unique=True, index=True)
+    description: Mapped[str] = mapped_column(Text, default="")
+    scope: Mapped[PermissionScope] = mapped_column(
+        SAEnum(
+            PermissionScope,
+            name="permission_scope",
+            values_callable=lambda enum_cls: [member.value for member in enum_cls],
+            native_enum=False,
+            create_constraint=False,
+            validate_strings=True,
+            length=20,
+        ),
+        index=True,
+    )
+    is_protected: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class RolePermission(Base):
+    """Associates permissions with roles."""
+
+    __tablename__ = "role_permissions"
+    __table_args__ = (
+        UniqueConstraint("role_id", "permission_id", name="uq_role_permission"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    role_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("roles.id", ondelete="CASCADE"),
+        index=True,
+    )
+    permission_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("permissions.id", ondelete="CASCADE"),
+        index=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+
+class UserRole(Base):
+    """Scoped assignment of a role to a user (PLATFORM or WORKSPACE)."""
+
+    __tablename__ = "user_roles"
+    __table_args__ = (
+        UniqueConstraint("user_id", "role_id", "scope_key", name="uq_user_roles_user_role_scope"),
+        Index("ix_user_roles_scope_lookup", "user_id", "scope", "scope_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    user_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+    )
+    role_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("roles.id", ondelete="CASCADE"),
+        index=True,
+    )
+    scope: Mapped[PermissionScope] = mapped_column(
+        SAEnum(
+            PermissionScope,
+            name="permission_scope",
+            values_callable=lambda enum_cls: [member.value for member in enum_cls],
+            native_enum=False,
+            create_constraint=False,
+            validate_strings=True,
+            length=20,
+        ),
+        index=True,
+    )
+    scope_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    scope_key: Mapped[str] = mapped_column(String(60), default="PLATFORM")
+    assigned_by: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AuditLog(Base):
+    """Append-only security and administration audit trail."""
+
+    __tablename__ = "audit_logs"
+    __table_args__ = (
+        Index("ix_audit_logs_actor_created", "actor_user_id", "created_at"),
+        Index("ix_audit_logs_target_created", "target_user_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    actor_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    target_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    action: Mapped[str] = mapped_column(String(100), index=True)
+    resource_type: Mapped[str] = mapped_column(String(60), index=True)
+    resource_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    old_values: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    new_values: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    scope: Mapped[str] = mapped_column(String(20), default="PLATFORM", index=True)
+    scope_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, index=True)
+
+
+class PlatformSetting(Base):
+    """Safe, non-secret platform-wide configuration managed by platform Owners."""
+
+    __tablename__ = "platform_settings"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default="default")
+    allow_public_registration: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    require_verified_owner_bootstrap: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default="true"
+    )
+    audit_retention_days: Mapped[int] = mapped_column(Integer, default=90, server_default="90")
+    updated_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)

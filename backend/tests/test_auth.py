@@ -14,7 +14,8 @@ def test_register_login_refresh_and_logout_flow(client: TestClient) -> None:
     access = registered["access_token"]
     refresh = registered["refresh_token"]
     assert registered["user"]["email"] == "auth@example.com"
-    assert registered["user"]["role"] == "Member"
+    assert registered["user"]["platform_role"] == "USER"
+    assert registered["user"]["workspace_role"] == "Owner"
     assert registered["user"]["is_verified"] is True
 
     # Protected /auth/me works with JWT
@@ -127,7 +128,21 @@ def test_password_reset_flow(client: TestClient) -> None:
     assert new_login.status_code == 200
 
 
-def test_user_role_enum_defaults_to_member_and_validates_updates(client: TestClient) -> None:
+def test_self_service_role_escalation_is_blocked_and_registration_separates_scopes(
+    client: TestClient,
+) -> None:
+    # Public registration must reject arbitrary platform/workspace role fields
+    bad_reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "attacker@example.com",
+            "password": "MySecurePassword!1",
+            "name": "Attacker",
+            "platform_role": "OWNER",
+        },
+    )
+    assert bad_reg.status_code == 422
+
     registered = register_and_login(
         client,
         email="rolecheck@example.com",
@@ -135,21 +150,38 @@ def test_user_role_enum_defaults_to_member_and_validates_updates(client: TestCli
         name="Role Check",
     )
     access = registered["access_token"]
-    assert registered["user"]["role"] == "Member"
+    assert registered["user"]["platform_role"] == "USER"
+    assert registered["user"]["workspace_role"] == "Owner"
+    assert registered["user"]["platform_roles"] == ["platform_user"]
+    assert "users.read" not in registered["user"]["permissions"]
+    assert "admins.manage" not in registered["user"]["permissions"]
 
-    # Valid enum update (case-insensitive normalization supported)
-    update_res = client.put(
+    # Every self-service role mutation attempt must be rejected and leave auth intact
+    for malicious_payload in (
+        {"role": "OWNER"},
+        {"role": "Admin"},
+        {"role": "WORKSPACE_OWNER"},
+        {"platform_role": "OWNER"},
+        {"workspace_role": "Owner"},
+        {"is_active": False},
+        {"auth_version": 99},
+    ):
+        res = client.put(
+            "/api/v1/users/me",
+            headers=auth_headers(access),
+            json=malicious_payload,
+        )
+        assert res.status_code == 422
+
+    # Legitimate self-service profile updates succeed without altering authorization
+    ok_res = client.put(
         "/api/v1/users/me",
         headers=auth_headers(access),
-        json={"role": "admin"},
+        json={"name": "Role Check Updated", "workspace_name": "Updated WS"},
     )
-    assert update_res.status_code == 200
-    assert update_res.json()["role"] == "Admin"
-
-    # Invalid role rejected with 422 validation error
-    invalid_res = client.put(
-        "/api/v1/users/me",
-        headers=auth_headers(access),
-        json={"role": "SuperHacker"},
-    )
-    assert invalid_res.status_code == 422
+    assert ok_res.status_code == 200
+    body = ok_res.json()
+    assert body["name"] == "Role Check Updated"
+    assert body["workspace_name"] == "Updated WS"
+    assert body["platform_role"] == "USER"
+    assert body["workspace_role"] == "Owner"

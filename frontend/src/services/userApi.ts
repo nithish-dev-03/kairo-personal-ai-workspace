@@ -1,10 +1,8 @@
 import { apiRequest } from './apiClient';
 import type { BackendUser } from './authApi';
-import type { WorkspaceRole } from '@/types';
 
 export interface UpdateUserPayload {
   name?: string;
-  role?: WorkspaceRole;
   workspace_name?: string;
   workspace_slug?: string;
 }

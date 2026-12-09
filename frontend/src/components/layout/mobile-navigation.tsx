@@ -1,7 +1,9 @@
 import { NavLink, useNavigate } from 'react-router-dom';
-import { X } from 'lucide-react';
+import { ShieldCheck, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { hasPlatformAdminAccess } from '@/features/admin/utils/permissions';
 import { cn } from '@/lib/utils';
+import { useAuthStore } from '@/store/useAuthStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import { PRIMARY_NAV_ITEMS, SECONDARY_NAV_ITEMS } from './nav-items';
 
@@ -10,6 +12,8 @@ import { PRIMARY_NAV_ITEMS, SECONDARY_NAV_ITEMS } from './nav-items';
  */
 export function MobileNavigation() {
   const navigate = useNavigate();
+  const authUser = useAuthStore((s) => s.user);
+  const showAdminEntry = hasPlatformAdminAccess(authUser);
   const open = useWorkspaceStore((s) => s.mobileNavOpen);
   const setOpen = useWorkspaceStore((s) => s.setMobileNavOpen);
   const user = useWorkspaceStore((s) => s.user);
@@ -71,6 +75,23 @@ export function MobileNavigation() {
           </div>
 
           <div className="border-t border-border p-3 space-y-2">
+            {showAdminEntry && (
+              <NavLink
+                to="/admin"
+                onClick={() => setOpen(false)}
+                className={({ isActive }) =>
+                  cn(
+                    'flex min-h-[44px] items-center gap-3 rounded-lg px-3 text-sm transition-colors',
+                    isActive
+                      ? 'bg-primary-muted text-primary font-medium'
+                      : 'text-secondary-foreground hover:bg-surface-hover hover:text-foreground'
+                  )
+                }
+              >
+                <ShieldCheck className="h-[18px] w-[18px]" />
+                <span>Admin Panel</span>
+              </NavLink>
+            )}
             {SECONDARY_NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               return (

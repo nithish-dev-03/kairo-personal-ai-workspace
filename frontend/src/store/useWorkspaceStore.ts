@@ -208,6 +208,10 @@ const DEFAULT_USER: UserProfile = {
   name: '',
   email: '',
   role: DEFAULT_WORKSPACE_ROLE,
+  platformRole: 'USER',
+  platformRoles: ['platform_user'],
+  workspaceRole: DEFAULT_WORKSPACE_ROLE,
+  permissions: [],
   workspaceName: '',
   workspaceSlug: '',
   avatarInitials: 'K',
@@ -318,10 +322,15 @@ function normalizeWorkspaceRole(role: string | undefined): WorkspaceRole {
 }
 
 function mapUser(u: BackendUser): UserProfile {
+  const wsRole = normalizeWorkspaceRole(u.workspace_role ?? u.role);
   return {
     name: u.name,
     email: u.email,
-    role: normalizeWorkspaceRole(u.role),
+    role: wsRole,
+    platformRole: u.platform_role ?? 'USER',
+    platformRoles: u.platform_roles ?? ['platform_user'],
+    workspaceRole: wsRole,
+    permissions: u.permissions ?? [],
     workspaceName: u.workspace_name,
     workspaceSlug: u.workspace_slug,
     avatarInitials: computeInitials(u.name),
@@ -772,7 +781,6 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   updateUserProfile: async (patch) => {
     const updated = await updateCurrentUser({
       name: patch.name,
-      role: patch.role,
       workspace_name: patch.workspaceName,
       workspace_slug: patch.workspaceSlug,
     });

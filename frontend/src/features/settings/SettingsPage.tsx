@@ -56,12 +56,7 @@ import {
   type DefaultDecayCurve,
   type ModelSection,
 } from '@/store/useWorkspaceStore';
-import {
-  DEFAULT_WORKSPACE_ROLE,
-  WORKSPACE_ROLES,
-  type AIModelId,
-  type WorkspaceRole,
-} from '@/types';
+import type { AIModelId } from '@/types';
 
 type SettingsSection =
   | 'profile'
@@ -178,9 +173,6 @@ export function SettingsPage() {
 
   // Profile form state (synced when hydrated user arrives)
   const [nameDraft, setNameDraft] = useState(user.name);
-  const [roleDraft, setRoleDraft] = useState<WorkspaceRole>(
-    WORKSPACE_ROLES.includes(user.role) ? user.role : DEFAULT_WORKSPACE_ROLE,
-  );
   const [wsDraft, setWsDraft] = useState(user.workspaceName);
   const [savingProfile, setSavingProfile] = useState(false);
 
@@ -197,9 +189,8 @@ export function SettingsPage() {
 
   useEffect(() => {
     setNameDraft(user.name);
-    setRoleDraft(WORKSPACE_ROLES.includes(user.role) ? user.role : DEFAULT_WORKSPACE_ROLE);
     setWsDraft(user.workspaceName);
-  }, [user.name, user.role, user.workspaceName]);
+  }, [user.name, user.workspaceName]);
 
   useEffect(() => {
     void loadProviderSettings();
@@ -336,7 +327,6 @@ export function SettingsPage() {
 
   const profileDirty =
     nameDraft !== user.name ||
-    roleDraft !== user.role ||
     wsDraft !== user.workspaceName;
 
   async function handleSaveProfile() {
@@ -344,7 +334,6 @@ export function SettingsPage() {
     try {
       await updateUserProfile({
         name: nameDraft.trim() || user.name,
-        role: roleDraft || DEFAULT_WORKSPACE_ROLE,
         workspaceName: wsDraft.trim() || user.workspaceName,
       });
       toast.success('Profile settings updated');
@@ -520,19 +509,16 @@ export function SettingsPage() {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="set-role">Role</Label>
-                  <select
+                  <Label htmlFor="set-role">Workspace Role</Label>
+                  <Input
                     id="set-role"
-                    value={roleDraft}
-                    onChange={(e) => setRoleDraft(e.target.value as WorkspaceRole)}
-                    className="h-9 w-full min-w-0 max-w-full rounded-lg border border-border bg-sidebar glass-control px-3 py-1.5 text-sm text-foreground transition-colors duration-150 focus-visible:outline-none focus-visible:border-primary"
-                  >
-                    {WORKSPACE_ROLES.map((roleOption) => (
-                      <option key={roleOption} value={roleOption}>
-                        {roleOption}
-                      </option>
-                    ))}
-                  </select>
+                    disabled
+                    readOnly
+                    value={user.workspaceRole || user.role}
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Platform: <span className="font-mono text-foreground">{user.platformRole}</span> · Managed by server-side RBAC.
+                  </p>
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="set-ws">Workspace Title</Label>
@@ -551,9 +537,6 @@ export function SettingsPage() {
                   disabled={!profileDirty || savingProfile}
                   onClick={() => {
                     setNameDraft(user.name);
-                    setRoleDraft(
-                      WORKSPACE_ROLES.includes(user.role) ? user.role : DEFAULT_WORKSPACE_ROLE,
-                    );
                     setWsDraft(user.workspaceName);
                   }}
                 >

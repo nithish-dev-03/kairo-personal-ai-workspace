@@ -16,6 +16,7 @@ from kairo_api.errors import (
 )
 from kairo_api.logging_config import configure_logging
 from kairo_api.middleware import RequestContextMiddleware
+from kairo_api.routes.admin import admin_router
 from kairo_api.routes.auth import auth_router
 from kairo_api.routes.chat import chat_router
 from kairo_api.routes.context import context_router
@@ -71,6 +72,7 @@ app.add_exception_handler(Exception, unhandled_exception_handler)
 
 app.include_router(health_router)
 app.include_router(auth_router)
+app.include_router(admin_router)
 app.include_router(user_router)
 app.include_router(provider_router)
 app.include_router(tasks_router)

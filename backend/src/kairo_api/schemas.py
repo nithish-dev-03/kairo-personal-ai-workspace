@@ -15,7 +15,7 @@ from pydantic import (
     model_validator,
 )
 
-from kairo_api.models import WorkspaceRole
+from kairo_api.models import PlatformRole, WorkspaceRole
 
 _IMAGE_DATA_URL_RE = re.compile(
     r"^data:(image/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$"
@@ -53,6 +53,8 @@ class HealthResponse(APIModel):
 
 
 class RegisterRequest(APIModel):
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
     name: str = Field(min_length=2, max_length=200)
@@ -88,21 +90,13 @@ class ResetPasswordRequest(APIModel):
 
 
 class UserUpdate(APIModel):
+    """Self-service profile fields only; authorization attributes are strictly forbidden."""
+
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
     name: str | None = Field(default=None, min_length=1, max_length=200)
-    role: WorkspaceRole | None = Field(default=None)
     workspace_name: str | None = Field(default=None, min_length=1, max_length=200)
     workspace_slug: str | None = Field(default=None, min_length=1, max_length=100)
-
-    @field_validator("role", mode="before")
-    @classmethod
-    def _normalize_role(cls, value: Any) -> Any:
-        if isinstance(value, str):
-            trimmed = value.strip()
-            for member in WorkspaceRole:
-                if member.value.lower() == trimmed.lower():
-                    return member
-            return trimmed
-        return value
 
 
 class UserResponse(APIModel):
@@ -111,10 +105,15 @@ class UserResponse(APIModel):
     email: str
     name: str
     role: WorkspaceRole = WorkspaceRole.MEMBER
+    platform_role: PlatformRole = PlatformRole.USER
+    platform_roles: list[str] = Field(default_factory=list)
+    workspace_role: WorkspaceRole = WorkspaceRole.MEMBER
+    permissions: list[str] = Field(default_factory=list)
     workspace_name: str
     workspace_slug: str
     is_active: bool
     is_verified: bool
+    suspended_at: datetime | None = None
     created_at: datetime
     last_login_at: datetime | None = None
 
@@ -923,3 +922,200 @@ class CompactionSummaryUpdateRequest(APIModel):
 
 class CompactionCancelRequest(APIModel):
     compaction_id: str = Field(min_length=1, max_length=64)
+
+
+# --- Hybrid RBAC & Platform Administration ---
+
+
+class AdminPermissionResponse(APIModel):
+    id: str
+    name: str
+    slug: str
+    description: str
+    scope: Literal["PLATFORM", "WORKSPACE"]
+    is_protected: bool
+    created_at: datetime
+
+
+class AdminRoleResponse(APIModel):
+    id: str
+    name: str
+    slug: str
+    description: str
+    scope: Literal["PLATFORM", "WORKSPACE"]
+    workspace_id: str | None = None
+    is_system: bool
+    is_active: bool
+    created_by: str | None = None
+    version: int
+    permissions: list[str] = Field(default_factory=list)
+    assignment_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class AdminRoleCreateRequest(APIModel):
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+    name: str = Field(min_length=2, max_length=100)
+    slug: str | None = Field(default=None, min_length=2, max_length=100, pattern=r"^[a-z0-9_]+$")
+    description: str = Field(default="", max_length=500)
+    scope: Literal["PLATFORM", "WORKSPACE"] = "PLATFORM"
+    workspace_id: str | None = None
+    permission_slugs: list[str] = Field(default_factory=list)
+
+
+class AdminRoleUpdateRequest(APIModel):
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+    name: str | None = Field(default=None, min_length=2, max_length=100)
+    description: str | None = Field(default=None, max_length=500)
+    is_active: bool | None = None
+    expected_version: int | None = Field(default=None, ge=1)
+
+
+class AdminRolePermissionsRequest(APIModel):
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+    permission_slugs: list[str]
+
+
+class AdminUserRoleSummary(APIModel):
+    assignment_id: str
+    role_id: str
+    role_slug: str
+    role_name: str
+    scope: Literal["PLATFORM", "WORKSPACE"]
+    scope_id: str | None = None
+    is_system: bool
+    assigned_by: str | None = None
+    assigned_at: datetime
+    expires_at: datetime | None = None
+
+
+class AdminUserSummaryResponse(APIModel):
+    id: str
+    email: str
+    name: str
+    platform_role: PlatformRole
+    platform_roles: list[str] = Field(default_factory=list)
+    workspace_id: str
+    workspace_name: str
+    workspace_slug: str
+    workspace_role: WorkspaceRole
+    is_active: bool
+    is_verified: bool
+    suspended_at: datetime | None = None
+    suspended_reason: str | None = None
+    created_at: datetime
+    last_login_at: datetime | None = None
+
+
+class AdminUserDetailResponse(AdminUserSummaryResponse):
+    permissions: list[str] = Field(default_factory=list)
+    role_assignments: list[AdminUserRoleSummary] = Field(default_factory=list)
+
+
+class AdminUserUpdateRequest(APIModel):
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    is_verified: bool | None = None
+    workspace_name: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class AdminUserStatusRequest(APIModel):
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+    is_active: bool
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class AdminUserRoleAssignRequest(APIModel):
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+    platform_role_slugs: list[str] | None = None
+    workspace_role_slug: str | None = None
+    workspace_id: str | None = None
+    expires_at: datetime | None = None
+
+
+class AdminAuditLogResponse(APIModel):
+    id: str
+    actor_user_id: str | None = None
+    actor_email: str | None = None
+    target_user_id: str | None = None
+    target_email: str | None = None
+    action: str
+    resource_type: str
+    resource_id: str | None = None
+    old_values: dict[str, Any] | None = None
+    new_values: dict[str, Any] | None = None
+    scope: str
+    scope_id: str | None = None
+    request_id: str | None = None
+    ip_address: str | None = None
+    created_at: datetime
+
+
+class AdminOverviewRegistrationBucket(APIModel):
+    date: str
+    count: int
+
+
+class AdminOverviewRoleBucket(APIModel):
+    role: str
+    count: int
+
+
+class AdminOverviewResponse(APIModel):
+    total_users: int
+    active_users: int
+    suspended_users: int
+    total_workspaces: int
+    total_roles: int
+    custom_roles: int
+    audit_events_24h: int
+    aggregate_conversations: int
+    aggregate_tasks: int
+    aggregate_memories: int
+    aggregate_documents: int
+    registrations_by_day: list[AdminOverviewRegistrationBucket]
+    platform_role_distribution: list[AdminOverviewRoleBucket]
+    custom_role_distribution: list[AdminOverviewRoleBucket]
+    recent_audit_logs: list[AdminAuditLogResponse]
+    database_ready: bool
+
+
+class AdminAnalyticsResponse(APIModel):
+    total_users: int
+    active_users: int
+    suspended_users: int
+    verified_users: int
+    total_workspaces: int
+    registrations_by_day: list[AdminOverviewRegistrationBucket]
+    platform_role_distribution: list[AdminOverviewRoleBucket]
+    audit_actions_distribution: list[AdminOverviewRoleBucket]
+    workspace_resource_totals: dict[str, int]
+
+
+class AdminRevokeSessionsResponse(APIModel):
+    user_id: str
+    revoked_refresh_tokens: int
+    auth_version: int
+
+
+class AdminPlatformSettingResponse(APIModel):
+    allow_public_registration: bool
+    require_verified_owner_bootstrap: bool
+    audit_retention_days: int
+    updated_by: str | None = None
+    updated_at: datetime
+
+
+class AdminPlatformSettingUpdateRequest(APIModel):
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+    allow_public_registration: bool | None = None
+    require_verified_owner_bootstrap: bool | None = None
+    audit_retention_days: int | None = Field(default=None, ge=7, le=3650)

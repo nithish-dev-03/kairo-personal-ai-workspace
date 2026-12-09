@@ -365,6 +365,10 @@ describe('Provider Settings, Live Models, Error & Model Selection', () => {
         name: 'Alex Mercer',
         email: 'alex@example.com',
         role: 'Member',
+        platformRole: 'USER',
+        platformRoles: ['platform_user'],
+        workspaceRole: 'Member',
+        permissions: [],
         workspaceName: "Alex's Workspace",
         workspaceSlug: 'alex-space',
         avatarInitials: 'AM',
@@ -480,19 +484,24 @@ describe('Provider Settings, Live Models, Error & Model Selection', () => {
     expect(useWorkspaceStore.getState().preferences.defaultDecayCurve).toBe('logarithmic');
   });
 
-  it('defaults profile role to Member and renders workspace role enum selector in Settings', async () => {
+  it('renders workspace and platform roles read-only and omits role from self-service profile updates', async () => {
     useWorkspaceStore.setState({
       user: {
         name: 'Alex Mercer',
         email: 'alex@example.com',
         role: 'Member',
+        platformRole: 'USER',
+        platformRoles: ['platform_user'],
+        workspaceRole: 'Member',
+        permissions: [],
         workspaceName: "Alex's Workspace",
         workspaceSlug: 'alex-space',
         avatarInitials: 'AM',
       },
     });
 
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    let capturedBody: Record<string, unknown> | null = null;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.includes('/settings/providers/gemini')) {
         return new Response(
@@ -509,11 +518,11 @@ describe('Provider Settings, Live Models, Error & Model Selection', () => {
         );
       }
       if (url.includes('/users/me') && init?.method === 'PUT') {
-        const body = JSON.parse(String(init.body || '{}'));
+        capturedBody = JSON.parse(String(init.body || '{}')) as Record<string, unknown>;
         return new Response(
           JSON.stringify({
             ...MOCK_USER,
-            role: body.role ?? 'Member',
+            name: String(capturedBody.name ?? MOCK_USER.name),
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
@@ -523,28 +532,22 @@ describe('Provider Settings, Live Models, Error & Model Selection', () => {
 
     renderSettings('/settings?tab=profile');
 
-    const roleSelect = screen.getByLabelText('Role') as HTMLSelectElement;
-    expect(roleSelect.tagName).toBe('SELECT');
-    expect(roleSelect.value).toBe('Member');
-    expect(Array.from(roleSelect.options).map((o) => o.value)).toEqual([
-      'Member',
-      'Admin',
-      'Owner',
-      'Viewer',
-    ]);
+    const roleInput = screen.getByLabelText('Workspace Role') as HTMLInputElement;
+    expect(roleInput).toBeDisabled();
+    expect(roleInput.value).toBe('Member');
+    expect(screen.getByText('USER')).toBeInTheDocument();
 
     const user = userEvent.setup();
-    await user.selectOptions(roleSelect, 'Admin');
-    expect(roleSelect.value).toBe('Admin');
+    const nameInput = screen.getByLabelText('Full Name');
+    await user.clear(nameInput);
+    await user.type(nameInput, 'Alex Updated');
     await user.click(screen.getByRole('button', { name: /save profile/i }));
 
     await waitFor(() => {
-      expect(useWorkspaceStore.getState().user.role).toBe('Admin');
+      expect(useWorkspaceStore.getState().user.name).toBe('Alex Updated');
     });
-    expect(
-      fetchMock.mock.calls.some(([url, init]) =>
-        String(url).includes('/users/me') && init?.method === 'PUT',
-      ),
-    ).toBe(true);
+    expect(capturedBody).not.toBeNull();
+    expect(capturedBody).not.toHaveProperty('role');
+    expect(capturedBody).not.toHaveProperty('platform_role');
   });
 });

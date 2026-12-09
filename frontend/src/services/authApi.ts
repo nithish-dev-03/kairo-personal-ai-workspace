@@ -1,5 +1,5 @@
 import { apiRequest } from './apiClient';
-import type { WorkspaceRole } from '@/types';
+import type { PlatformRole, WorkspaceRole } from '@/types';
 
 export interface BackendUser {
   id: string;
@@ -7,10 +7,15 @@ export interface BackendUser {
   email: string;
   name: string;
   role: WorkspaceRole;
+  platform_role?: PlatformRole;
+  platform_roles?: string[];
+  workspace_role?: WorkspaceRole;
+  permissions?: string[];
   workspace_name: string;
   workspace_slug: string;
   is_active: boolean;
   is_verified: boolean;
+  suspended_at?: string | null;
   created_at: string;
   last_login_at: string | null;
 }

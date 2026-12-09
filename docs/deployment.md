@@ -86,9 +86,45 @@ The GitHub workflow deploys `frontend/dist` directly. `VITE_` values are public 
 4. Set `ENABLE_PRODUCTION_DEPLOYMENT=true`, then use `workflow_dispatch` for the first controlled deployment. Later pushes to `main` deploy automatically after CI.
 5. The workflow applies `uv run alembic upgrade head` from `backend/` using the Neon connection string, then asks Render's API to deploy the exact Git commit. A migration failure stops before Render is contacted.
 6. The workflow polls the specific Render deployment ID until it is `live`, fails on Render terminal failure states or timeout, and only then checks `/api/v1/health/ready`. It deploys the frontend only after those checks pass.
-7. For an application rollback, redeploy the previous known-good commit. For a schema rollback, use a reviewed backward migration only when it is non-destructive and compatible with the running application; restore from the database provider's backup for data-loss scenarios.
+9. For an application rollback, redeploy the previous known-good commit. For a schema rollback, use a reviewed backward migration only when it is non-destructive and compatible with the running application; restore from the database provider's backup for data-loss scenarios.
 
 Migrations must be additive and backward-compatible where possible: deploy schema support first, then code that depends on it, and remove old columns only in a later release.
+
+## Hybrid RBAC, First Owner Bootstrap & Recovery
+
+Kairo separates **platform-level roles** (`OWNER`, `ADMIN`, `USER`) from **workspace-level roles** (`Owner`, `Admin`, `Member`, `Viewer`). Public registration (`/api/v1/auth/register`) always creates a platform `USER` with `Owner` membership only inside their newly created workspace. Self-service profile updates cannot modify roles.
+
+### Seeding System Roles & Permissions
+
+Migration `0011_hybrid_rbac` idempotently seeds all platform/workspace permissions and system roles, and backfills existing user assignments safely without promoting any workspace owner to Platform Owner. To verify or re-seed idempotently:
+
+```bash
+cd backend
+uv run python -m kairo_api.cli seed-rbac
+```
+
+### Bootstrapping the First Platform Owner
+
+The first Platform Owner must never be created through public registration or HTTP endpoints. Provision an Owner using the CLI against an **existing verified, active account**:
+
+1. Register or verify the target account normally (`POST /api/v1/auth/register`).
+2. From a secure deployment shell with production `DATABASE_URL`, `KAIRO_ENCRYPTION_KEY`, and `JWT_SECRET_KEY` configured:
+
+```bash
+cd backend
+# Development / staging:
+uv run python -m kairo_api.cli bootstrap-owner --email owner@yourdomain.com
+
+# Production (explicit confirmation flag required):
+uv run python -m kairo_api.cli bootstrap-owner --email owner@yourdomain.com --confirm-production
+```
+
+3. Re-running the command for the same account is idempotent. Every bootstrap event is recorded in `audit_logs` (`OWNER_BOOTSTRAPPED`), and existing tokens for that user are rotated via `auth_version` so they must sign in again to receive refreshed Owner permissions.
+
+### Role Assignment & Emergency Owner Recovery
+
+- **Role assignments & custom roles:** Platform Owners manage platform Admins, custom roles, permission assignments, and platform security policies from `/admin` (`GET/POST/PATCH/PUT /api/v1/admin/*`). Last active Owner demotion or suspension is blocked by the backend (`LAST_OWNER_PROTECTED`).
+- **Account recovery:** If all Owner sessions are revoked or compromised, revoke sessions from an authorized Owner account or promote a verified recovery Owner via `python -m kairo_api.cli bootstrap-owner --email recovery-owner@yourdomain.com --confirm-production`, then review `GET /api/v1/admin/audit-logs`.
 
 The Render API deployment path requires `RENDER_API_KEY` and `RENDER_SERVICE_ID`. A deploy-only API key is preferred; it must be allowed to trigger and retrieve deploys for the existing service. The older `RENDER_DEPLOY_HOOK_URL` is no longer used because a deploy hook does not provide a reliable deployment ID for status tracking in all queueing cases.
 
