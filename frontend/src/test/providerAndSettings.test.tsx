@@ -532,10 +532,13 @@ describe('Provider Settings, Live Models, Error & Model Selection', () => {
 
     renderSettings('/settings?tab=profile');
 
+    const platformInput = screen.getByLabelText('Platform Role') as HTMLInputElement;
+    expect(platformInput).toBeDisabled();
+    expect(platformInput.value).toBe('USER');
+
     const roleInput = screen.getByLabelText('Workspace Role') as HTMLInputElement;
     expect(roleInput).toBeDisabled();
     expect(roleInput.value).toBe('Member');
-    expect(screen.getByText('USER')).toBeInTheDocument();
 
     const user = userEvent.setup();
     const nameInput = screen.getByLabelText('Full Name');

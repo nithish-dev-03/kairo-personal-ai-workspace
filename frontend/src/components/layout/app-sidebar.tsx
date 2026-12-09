@@ -192,7 +192,7 @@ export function AppSidebar() {
                         {user.name}
                       </span>
                       <span className="truncate font-mono text-[11px] text-secondary-foreground">
-                        Pro Workspace
+                        {user.platformRole} · WS {user.workspaceRole}
                       </span>
                     </div>
                   )}

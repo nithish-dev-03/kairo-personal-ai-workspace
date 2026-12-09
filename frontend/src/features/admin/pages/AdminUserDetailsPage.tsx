@@ -50,6 +50,7 @@ export function AdminUserDetailsPage() {
   const [wsNameDraft, setWsNameDraft] = useState('');
   const [verifiedDraft, setVerifiedDraft] = useState(false);
   const [selectedPlatformRoles, setSelectedPlatformRoles] = useState<string[]>([]);
+  const [selectedWorkspaceRoleSlug, setSelectedWorkspaceRoleSlug] = useState<string>('');
 
   const [savingMeta, setSavingMeta] = useState(false);
   const [savingRoles, setSavingRoles] = useState(false);
@@ -73,6 +74,8 @@ export function AdminUserDetailsPage() {
       setWsNameDraft(userRes.workspace_name);
       setVerifiedDraft(userRes.is_verified);
       setSelectedPlatformRoles(userRes.platform_roles);
+      const wsAssignment = userRes.role_assignments.find((a) => a.scope === 'WORKSPACE');
+      setSelectedWorkspaceRoleSlug(wsAssignment?.role_slug ?? '');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load user details');
     } finally {
@@ -107,6 +110,7 @@ export function AdminUserDetailsPage() {
   const isSelf = actor?.id === detail.id;
   const targetIsProtectedOwner = detail.platform_role === 'OWNER' && !isOwner;
   const platformRolesCatalog = roles.filter((r) => r.scope === 'PLATFORM' && r.is_active);
+  const workspaceRolesCatalog = roles.filter((r) => r.scope === 'WORKSPACE' && r.is_active);
 
   async function handleSaveMetadata() {
     if (!detail) return;
@@ -133,10 +137,13 @@ export function AdminUserDetailsPage() {
       const payloadRoles =
         selectedPlatformRoles.length > 0 ? selectedPlatformRoles : ['platform_user'];
       const updated = await assignAdminUserRoles(detail.id, {
-        platform_role_slugs: payloadRoles,
+        platform_role_slugs: isSelf ? undefined : payloadRoles,
+        workspace_role_slug: selectedWorkspaceRoleSlug || undefined,
       });
       setDetail(updated);
       setSelectedPlatformRoles(updated.platform_roles);
+      const wsAssignment = updated.role_assignments.find((a) => a.scope === 'WORKSPACE');
+      setSelectedWorkspaceRoleSlug(wsAssignment?.role_slug ?? selectedWorkspaceRoleSlug);
       toast.success('Role assignments updated & active sessions invalidated');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to update roles');
@@ -331,12 +338,34 @@ export function AdminUserDetailsPage() {
             })}
           </div>
 
+          {workspaceRolesCatalog.length > 0 && (
+            <div className="space-y-1.5 border-t border-border-subtle pt-3">
+              <Label htmlFor="admin-ws-role-select">
+                Workspace Role ({detail.workspace_name})
+              </Label>
+              <select
+                id="admin-ws-role-select"
+                value={selectedWorkspaceRoleSlug}
+                disabled={!can('roles.assign') || targetIsProtectedOwner}
+                onChange={(e) => setSelectedWorkspaceRoleSlug(e.target.value)}
+                className="h-9 w-full min-w-0 max-w-full rounded-lg border border-border bg-surface px-3 text-xs text-foreground focus:border-primary focus:outline-none disabled:opacity-60"
+              >
+                <option value="">Keep current ({detail.workspace_role})</option>
+                {workspaceRolesCatalog.map((wr) => (
+                  <option key={wr.id} value={wr.slug}>
+                    {wr.name} ({wr.slug})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {can('roles.assign') && (
             <div className="flex justify-end">
               <Button
                 type="button"
                 size="sm"
-                disabled={savingRoles || isSelf || targetIsProtectedOwner}
+                disabled={savingRoles || targetIsProtectedOwner || (isSelf && !selectedWorkspaceRoleSlug)}
                 onClick={() => void handleSaveRoles()}
               >
                 {savingRoles && <Loader2 className="h-3.5 w-3.5 animate-spin" />}

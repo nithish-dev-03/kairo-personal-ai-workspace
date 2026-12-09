@@ -509,6 +509,26 @@ export function SettingsPage() {
                   />
                 </div>
                 <div className="space-y-1.5">
+                  <Label htmlFor="set-ws">Workspace Title</Label>
+                  <Input
+                    id="set-ws"
+                    value={wsDraft}
+                    onChange={(e) => setWsDraft(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="set-platform-role">Platform Role</Label>
+                  <Input
+                    id="set-platform-role"
+                    disabled
+                    readOnly
+                    value={user.platformRole}
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Account-level RBAC role{user.platformRoles.length > 0 ? ` (${user.platformRoles.join(', ')})` : ''}.
+                  </p>
+                </div>
+                <div className="space-y-1.5">
                   <Label htmlFor="set-role">Workspace Role</Label>
                   <Input
                     id="set-role"
@@ -517,16 +537,8 @@ export function SettingsPage() {
                     value={user.workspaceRole || user.role}
                   />
                   <p className="text-[11px] text-muted-foreground">
-                    Platform: <span className="font-mono text-foreground">{user.platformRole}</span> · Managed by server-side RBAC.
+                    Role inside &ldquo;{user.workspaceName || 'your workspace'}&rdquo; (separate from platform admin access).
                   </p>
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="set-ws">Workspace Title</Label>
-                  <Input
-                    id="set-ws"
-                    value={wsDraft}
-                    onChange={(e) => setWsDraft(e.target.value)}
-                  />
                 </div>
               </div>
 

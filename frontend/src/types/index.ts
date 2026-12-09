@@ -472,7 +472,8 @@ export const WORKSPACE_ROLES = ['Member', 'Admin', 'Owner', 'Viewer'] as const;
 export type WorkspaceRole = (typeof WORKSPACE_ROLES)[number];
 export const DEFAULT_WORKSPACE_ROLE: WorkspaceRole = 'Member';
 
-export type PlatformRole = 'OWNER' | 'ADMIN' | 'USER';
+export const PLATFORM_ROLES = ['OWNER', 'ADMIN', 'USER'] as const;
+export type PlatformRole = (typeof PLATFORM_ROLES)[number];
 
 export interface UserProfile {
   name: string;

@@ -235,18 +235,29 @@ export function OnboardingPage() {
                       placeholder="Nithish S."
                     />
                   </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="onb-role">Workspace Role</Label>
-                    <Input
-                      id="onb-role"
-                      disabled
-                      readOnly
-                      value={user.workspaceRole || user.role}
-                    />
-                    <p className="text-[11px] text-muted-foreground">
-                      Platform role: <span className="font-mono text-foreground">{user.platformRole}</span> (assigned by workspace &amp; platform RBAC).
-                    </p>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="onb-platform-role">Platform Role</Label>
+                      <Input
+                        id="onb-platform-role"
+                        disabled
+                        readOnly
+                        value={user.platformRole}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="onb-role">Workspace Role</Label>
+                      <Input
+                        id="onb-role"
+                        disabled
+                        readOnly
+                        value={user.workspaceRole || user.role}
+                      />
+                    </div>
                   </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Assigned by server-side RBAC. Owning your personal workspace does not grant platform administration privileges.
+                  </p>
                   <div className="space-y-1.5">
                     <Label htmlFor="onb-ws">Workspace Title</Label>
                     <Input

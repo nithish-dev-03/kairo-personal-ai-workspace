@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { PageLoader } from '@/components/ui/loading';
-import type { PlatformRole } from '@/types';
+import { PLATFORM_ROLES, type PlatformRole } from '@/types';
 import {
   PlatformRoleBadge,
   UserStatusBadge,
@@ -117,9 +117,11 @@ export function AdminUsersPage() {
               className="h-9 rounded-lg border border-border bg-surface px-3 text-xs text-foreground focus:border-primary focus:outline-none"
             >
               <option value="">All Platform Roles</option>
-              <option value="OWNER">OWNER</option>
-              <option value="ADMIN">ADMIN</option>
-              <option value="USER">USER</option>
+              {PLATFORM_ROLES.map((roleOpt) => (
+                <option key={roleOpt} value={roleOpt}>
+                  {roleOpt}
+                </option>
+              ))}
             </select>
 
             <Button type="submit" size="sm">

@@ -35,9 +35,9 @@ export function hasAnyPlatformPermission(
   if (!user || user.is_active === false || Boolean(user.suspended_at)) {
     return false;
   }
-  const owned = new Set(getUserPermissions(user));
-  if (permissions.some((p) => owned.has(p))) {
-    return true;
+  if (Array.isArray(user.permissions)) {
+    const owned = new Set(user.permissions);
+    return permissions.some((p) => owned.has(p));
   }
   return user.platform_role === 'OWNER' || user.platform_role === 'ADMIN';
 }

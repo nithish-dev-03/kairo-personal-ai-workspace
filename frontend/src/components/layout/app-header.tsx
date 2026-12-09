@@ -1,5 +1,6 @@
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { Bell, Menu, Mic, Plug, Search, Sparkles } from 'lucide-react';
+import { Bell, Menu, Mic, Plug, Search, ShieldCheck, Sparkles } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -7,6 +8,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { hasPlatformAdminAccess } from '@/features/admin/utils/permissions';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
@@ -31,7 +33,9 @@ const HEADER_PILL_ROUTES = PRIMARY_NAV_ITEMS.filter((item) =>
 export function AppHeader() {
   const location = useLocation();
   const navigate = useNavigate();
+  const authUser = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
+  const showAdminEntry = hasPlatformAdminAccess(authUser);
 
   const setMobileNavOpen = useWorkspaceStore((s) => s.setMobileNavOpen);
   const setCommandPaletteOpen = useWorkspaceStore((s) => s.setCommandPaletteOpen);
@@ -184,14 +188,28 @@ export function AppHeader() {
               {user.avatarInitials}
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-52">
-            <div className="px-2.5 py-1.5">
+          <DropdownMenuContent align="end" className="w-56">
+            <div className="px-2.5 py-1.5 space-y-1">
               <p className="text-[13px] font-medium text-foreground">{user.name}</p>
               <p className="font-mono text-[11px] text-muted-foreground truncate">
                 {user.email}
               </p>
+              <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                <Badge variant="elevated" className="font-mono text-[10px]">
+                  Platform: {user.platformRole}
+                </Badge>
+                <Badge variant="elevated" className="font-mono text-[10px]">
+                  WS: {user.workspaceRole}
+                </Badge>
+              </div>
             </div>
             <DropdownMenuSeparator />
+            {showAdminEntry && (
+              <DropdownMenuItem onClick={() => navigate('/admin')}>
+                <ShieldCheck className="h-3.5 w-3.5 text-primary" />
+                Admin Panel
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onClick={() => navigate('/settings')}>
               Profile & Settings
             </DropdownMenuItem>
