@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime
+from enum import StrEnum
 from uuid import uuid4
 
 from pgvector.sqlalchemy import Vector
@@ -7,6 +8,7 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    Enum as SAEnum,
     Float,
     ForeignKey,
     Index,
@@ -20,6 +22,13 @@ from sqlalchemy.orm import Mapped, mapped_column
 from kairo_api.db import Base
 
 DEFAULT_EMBEDDING_DIMENSIONS = 768
+
+
+class WorkspaceRole(StrEnum):
+    OWNER = "Owner"
+    ADMIN = "Admin"
+    MEMBER = "Member"
+    VIEWER = "Viewer"
 
 
 def now_utc() -> datetime:
@@ -53,7 +62,19 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     name: Mapped[str] = mapped_column(String(200))
-    role: Mapped[str] = mapped_column(String(100), default="Member")
+    role: Mapped[WorkspaceRole] = mapped_column(
+        SAEnum(
+            WorkspaceRole,
+            name="workspace_role",
+            values_callable=lambda enum_cls: [member.value for member in enum_cls],
+            native_enum=False,
+            create_constraint=False,
+            validate_strings=True,
+            length=100,
+        ),
+        default=WorkspaceRole.MEMBER,
+        server_default=WorkspaceRole.MEMBER.value,
+    )
     workspace_id: Mapped[str] = mapped_column(String(36), index=True)
     workspace_name: Mapped[str] = mapped_column(String(200), default="Personal Workspace")
     workspace_slug: Mapped[str] = mapped_column(String(100), default="personal-space")

@@ -15,6 +15,8 @@ from pydantic import (
     model_validator,
 )
 
+from kairo_api.models import WorkspaceRole
+
 _IMAGE_DATA_URL_RE = re.compile(
     r"^data:(image/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$"
 )
@@ -87,9 +89,20 @@ class ResetPasswordRequest(APIModel):
 
 class UserUpdate(APIModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
-    role: str | None = Field(default=None, min_length=1, max_length=100)
+    role: WorkspaceRole | None = Field(default=None)
     workspace_name: str | None = Field(default=None, min_length=1, max_length=200)
     workspace_slug: str | None = Field(default=None, min_length=1, max_length=100)
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def _normalize_role(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            trimmed = value.strip()
+            for member in WorkspaceRole:
+                if member.value.lower() == trimmed.lower():
+                    return member
+            return trimmed
+        return value
 
 
 class UserResponse(APIModel):
@@ -97,7 +110,7 @@ class UserResponse(APIModel):
     workspace_id: str
     email: str
     name: str
-    role: str
+    role: WorkspaceRole = WorkspaceRole.MEMBER
     workspace_name: str
     workspace_slug: str
     is_active: bool

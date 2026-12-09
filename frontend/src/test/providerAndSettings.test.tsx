@@ -13,7 +13,7 @@ const MOCK_USER = {
   workspace_id: 'ws-1',
   email: 'alex@example.com',
   name: 'Alex Mercer',
-  role: 'Owner',
+  role: 'Member' as const,
   workspace_name: "Alex's Workspace",
   workspace_slug: 'alex-space',
   is_active: true,
@@ -364,7 +364,7 @@ describe('Provider Settings, Live Models, Error & Model Selection', () => {
       user: {
         name: 'Alex Mercer',
         email: 'alex@example.com',
-        role: 'Owner',
+        role: 'Member',
         workspaceName: "Alex's Workspace",
         workspaceSlug: 'alex-space',
         avatarInitials: 'AM',
@@ -478,5 +478,73 @@ describe('Provider Settings, Live Models, Error & Model Selection', () => {
     await user.click(screen.getByRole('button', { name: /reset local state/i }));
     expect(useWorkspaceStore.getState().preferences.compactDensity).toBe(false);
     expect(useWorkspaceStore.getState().preferences.defaultDecayCurve).toBe('logarithmic');
+  });
+
+  it('defaults profile role to Member and renders workspace role enum selector in Settings', async () => {
+    useWorkspaceStore.setState({
+      user: {
+        name: 'Alex Mercer',
+        email: 'alex@example.com',
+        role: 'Member',
+        workspaceName: "Alex's Workspace",
+        workspaceSlug: 'alex-space',
+        avatarInitials: 'AM',
+      },
+    });
+
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/settings/providers/gemini')) {
+        return new Response(
+          JSON.stringify({
+            provider: 'gemini',
+            configured: false,
+            masked_api_key: null,
+            selected_model: null,
+            status: 'disconnected',
+            last_validated_at: null,
+            error_message: null,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.includes('/users/me') && init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body || '{}'));
+        return new Response(
+          JSON.stringify({
+            ...MOCK_USER,
+            role: body.role ?? 'Member',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    renderSettings('/settings?tab=profile');
+
+    const roleSelect = screen.getByLabelText('Role') as HTMLSelectElement;
+    expect(roleSelect.tagName).toBe('SELECT');
+    expect(roleSelect.value).toBe('Member');
+    expect(Array.from(roleSelect.options).map((o) => o.value)).toEqual([
+      'Member',
+      'Admin',
+      'Owner',
+      'Viewer',
+    ]);
+
+    const user = userEvent.setup();
+    await user.selectOptions(roleSelect, 'Admin');
+    expect(roleSelect.value).toBe('Admin');
+    await user.click(screen.getByRole('button', { name: /save profile/i }));
+
+    await waitFor(() => {
+      expect(useWorkspaceStore.getState().user.role).toBe('Admin');
+    });
+    expect(
+      fetchMock.mock.calls.some(([url, init]) =>
+        String(url).includes('/users/me') && init?.method === 'PUT',
+      ),
+    ).toBe(true);
   });
 });

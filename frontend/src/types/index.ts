@@ -468,10 +468,14 @@ export interface NotificationItem {
 
 // --- User Profile & Preferences ---
 
+export const WORKSPACE_ROLES = ['Member', 'Admin', 'Owner', 'Viewer'] as const;
+export type WorkspaceRole = (typeof WORKSPACE_ROLES)[number];
+export const DEFAULT_WORKSPACE_ROLE: WorkspaceRole = 'Member';
+
 export interface UserProfile {
   name: string;
   email: string;
-  role: string;
+  role: WorkspaceRole;
   workspaceName: string;
   workspaceSlug: string;
   avatarInitials: string;

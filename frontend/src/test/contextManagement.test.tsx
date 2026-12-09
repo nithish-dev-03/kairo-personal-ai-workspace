@@ -15,7 +15,7 @@ const MOCK_USER = {
   workspace_id: 'ws-1',
   email: 'alex@example.com',
   name: 'Alex Mercer',
-  role: 'Owner',
+  role: 'Member' as const,
   workspace_name: "Alex's Workspace",
   workspace_slug: 'alex-space',
   is_active: true,

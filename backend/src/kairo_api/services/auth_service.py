@@ -15,6 +15,7 @@ from kairo_api.models import (
     RefreshToken,
     User,
     Workspace,
+    WorkspaceRole,
 )
 from kairo_api.security import (
     create_access_token,
@@ -90,7 +91,7 @@ class AuthService:
             email=normalized_email,
             password_hash=hash_password(password),
             name=name.strip(),
-            role="Owner",
+            role=WorkspaceRole.MEMBER,
             workspace_id=workspace_id,
             workspace_name=ws_name,
             workspace_slug=unique_slug,

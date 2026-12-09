@@ -14,6 +14,7 @@ def test_register_login_refresh_and_logout_flow(client: TestClient) -> None:
     access = registered["access_token"]
     refresh = registered["refresh_token"]
     assert registered["user"]["email"] == "auth@example.com"
+    assert registered["user"]["role"] == "Member"
     assert registered["user"]["is_verified"] is True
 
     # Protected /auth/me works with JWT
@@ -124,3 +125,31 @@ def test_password_reset_flow(client: TestClient) -> None:
         json={"email": "reset@example.com", "password": "NewPassword456!"},
     )
     assert new_login.status_code == 200
+
+
+def test_user_role_enum_defaults_to_member_and_validates_updates(client: TestClient) -> None:
+    registered = register_and_login(
+        client,
+        email="rolecheck@example.com",
+        password="MySecurePassword!1",
+        name="Role Check",
+    )
+    access = registered["access_token"]
+    assert registered["user"]["role"] == "Member"
+
+    # Valid enum update (case-insensitive normalization supported)
+    update_res = client.put(
+        "/api/v1/users/me",
+        headers=auth_headers(access),
+        json={"role": "admin"},
+    )
+    assert update_res.status_code == 200
+    assert update_res.json()["role"] == "Admin"
+
+    # Invalid role rejected with 422 validation error
+    invalid_res = client.put(
+        "/api/v1/users/me",
+        headers=auth_headers(access),
+        json={"role": "SuperHacker"},
+    )
+    assert invalid_res.status_code == 422

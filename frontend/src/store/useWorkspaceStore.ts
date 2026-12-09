@@ -82,21 +82,24 @@ import {
   type WorkspaceThemeColors,
 } from '@/lib/theme';
 import { useAuthStore } from '@/store/useAuthStore';
-import type {
-  AIModelOption,
-  AIProviderConfig,
-  ChunkStrategy,
-  ClientLocationSnapshot,
-  ContextManagementSettings,
-  GeminiVoiceOption,
-  KnowledgeCollection,
-  KnowledgeDocument,
-  MemoryRecord,
-  NotificationItem,
-  TaskItem,
-  ToolTestExecutionResult,
-  UserProfile,
-  WorkspaceTool,
+import {
+  DEFAULT_WORKSPACE_ROLE,
+  WORKSPACE_ROLES,
+  type AIModelOption,
+  type AIProviderConfig,
+  type ChunkStrategy,
+  type ClientLocationSnapshot,
+  type ContextManagementSettings,
+  type GeminiVoiceOption,
+  type KnowledgeCollection,
+  type KnowledgeDocument,
+  type MemoryRecord,
+  type NotificationItem,
+  type TaskItem,
+  type ToolTestExecutionResult,
+  type UserProfile,
+  type WorkspaceRole,
+  type WorkspaceTool,
 } from '@/types';
 
 export type ModelSection =
@@ -204,7 +207,7 @@ export interface WorkspacePreferences {
 const DEFAULT_USER: UserProfile = {
   name: '',
   email: '',
-  role: 'Owner',
+  role: DEFAULT_WORKSPACE_ROLE,
   workspaceName: '',
   workspaceSlug: '',
   avatarInitials: 'K',
@@ -308,11 +311,17 @@ function computeInitials(name: string): string {
   return parts.map((p) => p[0]?.toUpperCase() ?? '').join('') || 'K';
 }
 
+function normalizeWorkspaceRole(role: string | undefined): WorkspaceRole {
+  return WORKSPACE_ROLES.includes(role as WorkspaceRole)
+    ? (role as WorkspaceRole)
+    : DEFAULT_WORKSPACE_ROLE;
+}
+
 function mapUser(u: BackendUser): UserProfile {
   return {
     name: u.name,
     email: u.email,
-    role: u.role,
+    role: normalizeWorkspaceRole(u.role),
     workspaceName: u.workspace_name,
     workspaceSlug: u.workspace_slug,
     avatarInitials: computeInitials(u.name),

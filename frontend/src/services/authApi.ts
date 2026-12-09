@@ -1,11 +1,12 @@
 import { apiRequest } from './apiClient';
+import type { WorkspaceRole } from '@/types';
 
 export interface BackendUser {
   id: string;
   workspace_id: string;
   email: string;
   name: string;
-  role: string;
+  role: WorkspaceRole;
   workspace_name: string;
   workspace_slug: string;
   is_active: boolean;
